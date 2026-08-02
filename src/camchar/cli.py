@@ -1,0 +1,216 @@
+"""Command line: run a characterization, re-render a report, compare two runs."""
+
+from __future__ import annotations
+
+import json
+from contextlib import ExitStack
+from pathlib import Path
+
+import typer
+
+from camchar.acquire.lamp import NullLamp, PromptLamp, SyntheticLamp
+from camchar.core.run import BenchConfig, CharacterizationRun, RunConfig
+from camchar.report.render import write_report
+
+app = typer.Typer(
+    add_completion=False,
+    help=(
+        "Characterize a camera: measure its limits, show the decomposition, and "
+        "leave the conclusion to you."
+    ),
+)
+
+
+def _bench(
+    source: str,
+    wavelength: float | None,
+    fwhm: float | None,
+    diffuser: str,
+    ambient: float | None,
+    operator: str,
+) -> BenchConfig:
+    return BenchConfig(
+        source=source,
+        wavelength_nm=wavelength,
+        source_fwhm_nm=fwhm,
+        diffuser=diffuser,
+        ambient_temperature_c=ambient,
+        operator=operator,
+    )
+
+
+@app.command()
+def run(
+    driver: str = typer.Option(
+        "synthetic",
+        help="qsensors driver name, or 'synthetic' for the built-in simulator.",
+    ),
+    serial: str | None = typer.Option(None, help="Pin to a specific camera serial."),
+    profile: str = typer.Option("full", help="'full' (~2.5 h) or 'quick' (blocks B/C/D)."),
+    root: Path = typer.Option(Path("runs"), help="Where run directories are written."),
+    source: str = typer.Option("red LED, DC driven", help="Light source description."),
+    wavelength: float | None = typer.Option(
+        630.0, help="Source centre wavelength in nm. PRNU is wavelength-dependent."
+    ),
+    fwhm: float | None = typer.Option(
+        20.0, help="Source spectral width (FWHM) in nm. Under 50 nm counts as narrowband."
+    ),
+    diffuser: str = typer.Option("unknown", help="Diffuser description."),
+    ambient: float | None = typer.Option(None, help="Ambient temperature in C."),
+    operator: str = typer.Option("", help="Who ran it."),
+    lamp: str = typer.Option(
+        "prompt",
+        help=(
+            "How the source is switched: 'prompt' asks you to cover it, 'none' "
+            "means it cannot be switched (skips everything needing matched darks)."
+        ),
+    ),
+    stability_minutes: float | None = typer.Option(
+        None, help="Override the length of the stability/Allan block."
+    ),
+    pixel_pitch_um: float | None = typer.Option(
+        None, help="Pixel pitch in micrometres, so resolution figures get a scale."
+    ),
+    edge_frame: Path | None = typer.Option(
+        None, help="A .npy capture of a slanted-edge target, for the MTF measurement."
+    ),
+) -> None:
+    """Acquire a full characterization and write the report."""
+    from camchar.pipeline import characterize
+
+    config = RunConfig.quick() if profile == "quick" else RunConfig()
+    if stability_minutes is not None:
+        config.stability_minutes = stability_minutes
+
+    bench = _bench(source, wavelength, fwhm, diffuser, ambient, operator)
+
+    typer.echo(f"Characterizing {driver} (profile: {config.profile})")
+    # The camera's lifetime is pinned to this stack. qsensors hands cameras out
+    # through a context manager, and letting that manager fall out of scope
+    # closes the device -- the acquisition then fails partway through with the
+    # driver's internal handle already torn down.
+    with ExitStack() as stack:
+        camera, lamp_control = _open_camera(stack, driver, serial, lamp)
+        completed = characterize(
+            camera,
+            bench=bench,
+            config=config,
+            lamp=lamp_control,
+            root=root,
+            pixel_pitch_um=pixel_pitch_um,
+            edge_frame=edge_frame,
+        )
+
+    results = CharacterizationRun.load_results(completed.directory)
+    report = write_report(results)
+
+    typer.echo(f"\nBlocks run:     {', '.join(completed.blocks_run) or 'none'}")
+    for block, reason in completed.blocks_skipped.items():
+        typer.echo(f"  skipped {block}: {reason}")
+    headline = completed.figures.get("headline")
+    if headline:
+        typer.echo(f"\n{headline}")
+    typer.echo(f"\nRun:    {completed.directory}")
+    typer.echo(f"Report: {report}")
+
+
+@app.command()
+def report(
+    directory: Path = typer.Argument(..., help="A run directory containing metrics.json."),
+) -> None:
+    """Re-render the report from a stored run, without touching the camera."""
+    results = CharacterizationRun.load_results(directory)
+    path = write_report(results)
+    typer.echo(f"Report: {path}")
+
+
+@app.command()
+def compare(
+    first: Path = typer.Argument(..., help="First run directory."),
+    second: Path = typer.Argument(..., help="Second run directory."),
+    metrics: str | None = typer.Option(
+        None, help="Comma-separated metric names; default is the headline set."
+    ),
+) -> None:
+    """Put two runs side by side: the same camera over time, or two cameras."""
+    default = [
+        "system_gain_dn_per_e",
+        "read_noise_e",
+        "full_well_e",
+        "dynamic_range_db",
+        "prnu_pct",
+        "dsnu_e",
+        "dark_current_e_per_s",
+        "shot_limited_fraction",
+    ]
+    names = [n.strip() for n in metrics.split(",")] if metrics else default
+
+    left = CharacterizationRun.load_results(first)
+    right = CharacterizationRun.load_results(second)
+
+    def label(results: dict) -> str:
+        capabilities = results["manifest"]["capabilities"]
+        return f"{capabilities['model']} ({capabilities['serial']})"
+
+    typer.echo(f"{'metric':<26} {label(left):>26} {label(right):>26}   change")
+    typer.echo("-" * 92)
+    for name in names:
+        a = left["metrics"].get(name) or {}
+        b = right["metrics"].get(name) or {}
+        av, bv = a.get("value"), b.get("value")
+        text_a = f"{av:.4g} {a.get('unit', '')}".strip() if av is not None else "-"
+        text_b = f"{bv:.4g} {b.get('unit', '')}".strip() if bv is not None else "-"
+        if av and bv and av != 0:
+            change = f"{100 * (bv - av) / abs(av):+.1f}%"
+        else:
+            change = "-"
+        typer.echo(f"{name:<26} {text_a:>26} {text_b:>26}   {change}")
+
+
+@app.command("list-runs")
+def list_runs(root: Path = typer.Option(Path("runs"), help="Runs directory.")) -> None:
+    """List stored runs."""
+    if not root.exists():
+        typer.echo(f"No runs directory at {root}")
+        raise typer.Exit(1)
+    for directory in sorted(p for p in root.iterdir() if (p / "manifest.json").exists()):
+        manifest = json.loads((directory / "manifest.json").read_text())
+        capabilities = manifest["capabilities"]
+        typer.echo(
+            f"{directory.name:<48} {capabilities['model']:<20} "
+            f"{manifest['provenance']['started_utc']}"
+        )
+
+
+def _open_camera(stack: ExitStack, driver: str, serial: str | None, lamp: str):
+    """Open a camera and its lamp control, keeping the camera alive on ``stack``.
+
+    The synthetic driver wires its own lamp so the whole pipeline can be
+    exercised end to end with no hardware.
+    """
+    if driver == "synthetic":
+        from camchar.core.synthetic import SyntheticCamera
+
+        camera = SyntheticCamera()
+        rate = camera.sensor.photon_rate_for_fraction(1.0, 0.01)
+        control = SyntheticLamp(camera, rate_e_per_s=rate)
+        control.on()
+        return camera, control
+
+    try:
+        from qsensors.core.device import open_sensor
+    except ImportError as exc:  # pragma: no cover - depends on host install
+        raise typer.BadParameter(
+            "qsensors is not installed, so only the 'synthetic' driver is "
+            "available. Install it with: uv sync --extra hardware"
+        ) from exc
+
+    camera = stack.enter_context(
+        open_sensor(driver=driver, sensor_type="camera", serial=serial)
+    )
+    control = PromptLamp() if lamp == "prompt" else NullLamp()
+    return camera, control
+
+
+if __name__ == "__main__":  # pragma: no cover
+    app()

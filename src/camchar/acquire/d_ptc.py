@@ -1,0 +1,425 @@
+"""Block D: photon transfer. The core of the run.
+
+One exposure sweep at fixed illumination yields system gain, read noise in
+electrons, full well, dynamic range, SNR, the absolute sensitivity threshold,
+linearity and PRNU -- and back-fills every electron-denominated metric that
+block C had to leave pending.
+
+Two acquisition decisions worth explaining:
+
+**The sweep is run twice, not interleaved.** Every rung needs a matching dark
+frame, and on a bench without a shutter that means covering the lamp. Asking an
+operator to do that fifty times is how a run gets abandoned, so the lit pass
+runs to completion, then the lamp goes off and the same exposures repeat.
+
+**Rungs are packed near saturation.** Full well and dynamic range are located
+by the turnover of the variance curve, so their precision is set by how finely
+the sweep samples *that region* -- not by frames per rung, and not by the
+precision of K. On an evenly spaced 40-rung sweep this alone was worth about 2%
+of the full-well figure.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+
+from camchar.acquire.blocks import Applicability, Block, BlockAborted
+from camchar.acquire.lamp import Lamp, NullLamp
+from camchar.core.run import CharacterizationRun
+from camchar.core.uncertainty import ErrorTerm, Estimate
+from camchar.metrics import dsnu_prnu
+from camchar.metrics.gain import (
+    PTCDataset,
+    PTCPoint,
+    analyze,
+    build_curve,
+    read_noise_from_darks,
+    snr_curve,
+)
+
+
+class PhotonTransferBlock(Block):
+    name = "d_ptc"
+    title = "Photon transfer: gain, full well, dynamic range, linearity, PRNU"
+    tier = 1
+
+    def __init__(self, lamp: Lamp | None = None) -> None:
+        self.lamp = lamp or NullLamp()
+
+    def applicable(self, capabilities) -> Applicability:
+        if not self.lamp.can_switch:
+            return Applicability.no(
+                "no controllable light source. The photon-transfer sweep needs "
+                "matched lit and dark frames at every exposure, so the lamp must "
+                "be switchable. Without it, gain, full well, dynamic range, "
+                "linearity and PRNU cannot be measured, and read noise stays in "
+                "DN rather than electrons"
+            )
+        return Applicability.yes()
+
+    # ---- acquisition ---------------------------------------------------
+
+    def acquire(self, camera: Any, run: CharacterizationRun) -> None:
+        self.lamp.on()
+        saturation_us = self._find_saturation_exposure(camera, run)
+        exposures = self._sweep_exposures(camera, saturation_us, run.config)
+        run.add_figure("ptc_requested_exposures_us", exposures.tolist())
+
+        actual: list[int] = []
+        lit_means: list[float] = []
+        for index, target in enumerate(exposures):
+            accepted = self.set_exposure(camera, int(target))
+            stack = self.grab(camera, run.config.frames_per_level, settle_frames=2)
+            run.save_frames(self.name, f"lit_{index:03d}", stack, exposure_us=accepted)
+            actual.append(accepted)
+            lit_means.append(float(np.mean(stack)))
+
+        # Revisit the first rung: the difference measures how far the lamp
+        # drifted during the sweep, turning an unstated assumption into a
+        # quantified Type B uncertainty.
+        self.set_exposure(camera, actual[0])
+        run.save_frames(
+            self.name,
+            "lit_revisit",
+            self.grab(camera, run.config.frames_per_level, settle_frames=2),
+            exposure_us=actual[0],
+        )
+
+        # Deep stack at roughly half saturation for PRNU. Two frames per rung is
+        # enough for a temporal variance but nowhere near enough for a spatial
+        # one, where the temporal residue would otherwise dominate.
+        #
+        # The rung is chosen by *measured* signal, not by exposure. Picking it
+        # from the exposure estimate means an overestimated saturation point
+        # puts the flat stack in the clipped region, where every pixel reads the
+        # same value and PRNU measures as exactly zero -- a plausible-looking
+        # number with no relationship to the sensor.
+        half_index = self._half_saturation_rung(lit_means)
+        self.set_exposure(camera, actual[half_index])
+        run.save_frames(
+            self.name,
+            "flat_half",
+            self.grab(camera, run.config.flat_frames, settle_frames=2),
+            exposure_us=actual[half_index],
+        )
+
+        self.lamp.off()
+        for index, exposure in enumerate(actual):
+            self.set_exposure(camera, exposure)
+            run.save_frames(
+                self.name,
+                f"dark_{index:03d}",
+                self.grab(camera, run.config.frames_per_level, settle_frames=2),
+                exposure_us=exposure,
+            )
+        self.set_exposure(camera, actual[0])
+        run.save_frames(
+            self.name,
+            "dark_revisit",
+            self.grab(camera, run.config.frames_per_level, settle_frames=2),
+            exposure_us=actual[0],
+        )
+        self.set_exposure(camera, actual[half_index])
+        run.save_frames(
+            self.name,
+            "flat_half_dark",
+            self.grab(camera, run.config.flat_frames, settle_frames=2),
+            exposure_us=actual[half_index],
+        )
+
+        run.add_figure("ptc_exposures_us", actual)
+        run.add_figure("ptc_half_index", half_index)
+        run.add_figure("ptc_saturation_exposure_us", saturation_us)
+        self.lamp.on()
+
+    def _find_saturation_exposure(self, camera: Any, run: CharacterizationRun) -> int:
+        """Shortest exposure at which the sensor stops responding.
+
+        Two stages, because getting this wrong wrecks the whole block: an
+        overestimate spends most of the sweep's rungs above saturation, leaves
+        too few below it to fit a slope, and puts the flat-field stack in the
+        clipped region where PRNU measures as exactly zero.
+
+        1. Double until the mean stops rising, which brackets the knee between
+           the last two exposures tried.
+        2. Bisect inside that bracket for the *smallest* exposure that reaches
+           the plateau.
+
+        The plateau is detected against the sensor's own saturated level rather
+        than against the ADC's full scale, because a well that fills before the
+        converter does -- 14 ke- at 0.27 DN/e- tops out at 3826 of 4095 codes --
+        never reaches a fixed fraction of full scale, and a test written that
+        way silently never fires.
+
+        The *mean* is used rather than the peak pixel: a handful of hot pixels
+        would otherwise declare saturation almost immediately.
+        """
+        low, high = camera.get_exposure_limits()
+
+        def mean_at(exposure_us: int) -> float:
+            self.set_exposure(camera, int(exposure_us))
+            return float(np.mean(self.grab(camera, 1, settle_frames=2)))
+
+        unsaturated = max(low, 100)
+        exposure = unsaturated
+        previous = mean_at(exposure)
+
+        saturated: int | None = None
+        for _ in range(40):
+            if exposure >= high:
+                break
+            unsaturated = exposure
+            exposure = min(int(exposure * 2), high)
+            mean = mean_at(exposure)
+            # Less than 2% growth for a doubling of exposure means the response
+            # has stopped: a linear sensor would have doubled.
+            if mean < 1.02 * previous:
+                saturated = exposure
+                break
+            previous = mean
+
+        if saturated is None:
+            raise BlockAborted(
+                "the sensor never stopped responding, even at maximum exposure. "
+                "The source is too dim for a photon-transfer sweep; increase the "
+                "lamp output or open the aperture"
+            )
+
+        plateau = mean_at(saturated)
+        for _ in range(10):
+            if saturated - unsaturated <= max(1, saturated // 100):
+                break
+            middle = (unsaturated + saturated) // 2
+            if mean_at(middle) < 0.98 * plateau:
+                unsaturated = middle
+            else:
+                saturated = middle
+
+        run.log(
+            "located saturation",
+            exposure_us=saturated,
+            plateau_dn=round(plateau, 1),
+            note="smallest exposure reaching the saturated level",
+        )
+        return int(saturated)
+
+    @staticmethod
+    def _half_saturation_rung(lit_means: list[float]) -> int:
+        """Index of the rung sitting closest to half the saturated level.
+
+        Chosen among rungs that are actually still responding: the saturated
+        plateau is excluded first, then the remaining rungs are searched for the
+        one nearest 50% of the plateau.
+        """
+        means = np.array(lit_means, dtype=np.float64)
+        if means.size == 0:
+            return 0
+        plateau = float(np.max(means))
+        # Anything within 2% of the plateau is on it, not below it.
+        below = np.nonzero(means < 0.98 * plateau)[0]
+        if below.size == 0:
+            return 0
+        target = 0.5 * plateau
+        return int(below[np.argmin(np.abs(means[below] - target))])
+
+    @staticmethod
+    def _sweep_exposures(camera: Any, saturation_us: int, config) -> np.ndarray:
+        """Rungs from near-zero to just past saturation, packed near the top.
+
+        Two thirds of the rungs sample the range linearly; the remaining third
+        is concentrated in the last 25% before saturation, where the variance
+        turnover that fixes full well actually happens.
+        """
+        low = max(camera.get_exposure_limits()[0], 1)
+        n_main = int(config.ptc_levels * 2 / 3)
+        n_top = max(config.ptc_levels - n_main, 4)
+
+        main = np.linspace(low, saturation_us * 0.85, n_main)
+        # Overshoot to 1.15x so the variance peak is bracketed, not clipped at
+        # the end of the sweep where a parabola cannot be fitted through it.
+        top = np.linspace(saturation_us * 0.85, saturation_us * 1.15, n_top + 1)[1:]
+        return np.unique(np.round(np.concatenate([main, top])).astype(int))
+
+    # ---- analysis ------------------------------------------------------
+
+    def analyze(self, run: CharacterizationRun) -> None:
+        exposures = run.figures["ptc_exposures_us"]
+        points = []
+        for index, exposure in enumerate(exposures):
+            try:
+                lit = run.load_frames(self.name, f"lit_{index:03d}")
+                dark = run.load_frames(self.name, f"dark_{index:03d}")
+            except FileNotFoundError:
+                continue
+            points.append(PTCPoint(exposure_us=float(exposure), lit=lit, dark=dark))
+
+        if len(points) < 5:
+            raise BlockAborted(f"only {len(points)} usable sweep rungs were stored")
+
+        revisit = None
+        try:
+            revisit = PTCPoint(
+                exposure_us=float(exposures[0]),
+                lit=run.load_frames(self.name, "lit_revisit"),
+                dark=run.load_frames(self.name, "dark_revisit"),
+            )
+        except FileNotFoundError:
+            pass
+
+        dataset = PTCDataset(
+            points=tuple(points),
+            bit_depth=run.capabilities.bit_depth,
+            revisit=revisit,
+            wavelength_nm=run.bench.wavelength_nm,
+            source_fwhm_nm=run.bench.source_fwhm_nm,
+        )
+
+        read_noise_dn = run.metrics.get("read_noise_dn")
+        if read_noise_dn is None or not read_noise_dn.is_measured:
+            read_noise_dn, _ = read_noise_from_darks(points[0].dark)
+
+        results = analyze(
+            dataset, read_noise_dn, n_resamples=run.config.bootstrap_resamples,
+            seed=run.config.seed,
+        )
+        run.add_metrics(results)
+
+        gain = results["system_gain_dn_per_e"]
+        self._backfill_electron_metrics(run, gain)
+        self._analyze_prnu(run, gain)
+
+        curve = build_curve(dataset)
+        run.add_figure(
+            "ptc_curve",
+            {
+                "exposure_us": curve.exposure_us.tolist(),
+                "signal_dn": curve.signal_dn.tolist(),
+                "photo_variance_dn2": curve.photo_variance_dn2.tolist(),
+                "total_variance_dn2": curve.total_variance_dn2.tolist(),
+                "saturation_signal_dn": curve.saturation_signal_dn,
+                "fit_mask": curve.fit_mask().tolist(),
+            },
+        )
+        run.add_figure(
+            "snr_curve",
+            {
+                k: np.asarray(v).tolist()
+                for k, v in snr_curve(dataset, gain.value, read_noise_dn.value).items()
+            },
+        )
+
+    def _backfill_electron_metrics(self, run: CharacterizationRun, gain: Estimate) -> None:
+        """Convert block C's DN-denominated results into electrons.
+
+        Block C runs before any lamp is needed, so it cannot know K. Rather
+        than duplicate its acquisition, its stored frames are re-read here.
+        """
+        try:
+            darks = run.load_frames("c_dark", "dark_min")
+        except FileNotFoundError:
+            return
+
+        _, read_noise_e = read_noise_from_darks(darks, gain)
+        run.add_metrics({"read_noise_e": read_noise_e})
+
+        dsnu_result = dsnu_prnu.dsnu(darks, gain, run.capabilities.pixel_classes)
+        run.add_metrics(
+            {
+                "dsnu_e": dsnu_result.combined,
+                "dsnu_cross_class_pct": dsnu_result.cross_class_spread,
+            }
+        )
+        run.add_figure("dsnu_per_class", {k: v.to_dict() for k, v in dsnu_result.per_class.items()})
+
+        slope = run.metrics.get("dark_signal_slope_dn_per_s")
+        if slope is not None and slope.is_measured and gain.is_measured:
+            value = slope.value / gain.value
+            temperature = slope.meta.get("temperature_c")
+            slope_u = float(slope.meta.get("slope_u", 0.0))
+            estimate = Estimate.from_terms(
+                value=value,
+                terms=[
+                    ErrorTerm("ramp fit", abs(slope_u / gain.value), "A", "slope standard error"),
+                    ErrorTerm(
+                        "system gain K",
+                        abs(value) * gain.relative_u,
+                        "A",
+                        "K propagated through I_d = slope / K",
+                    ),
+                ],
+                unit="e-/s",
+                temperature_c=temperature,
+            )
+            if temperature is None:
+                estimate = estimate.degraded(
+                    "no sensor temperature was recorded with the dark ramp. Dark "
+                    "current roughly doubles every 6-8 C, so an untagged figure "
+                    "is ambiguous by a large factor"
+                )
+            run.add_metrics({"dark_current_e_per_s": estimate})
+
+    def _analyze_prnu(self, run: CharacterizationRun, gain: Estimate) -> None:
+        try:
+            lit = run.load_frames(self.name, "flat_half")
+            dark = run.load_frames(self.name, "flat_half_dark")
+        except FileNotFoundError:
+            run.add_metrics(
+                {"prnu_pct": Estimate.not_measured("%", "no flat-field stack was stored")}
+            )
+            return
+
+        classes = run.capabilities.pixel_classes
+        result, surface = dsnu_prnu.prnu(lit, dark, classes, correct_illumination=True)
+        uncorrected, _ = dsnu_prnu.prnu(lit, dark, classes, correct_illumination=False)
+
+        metrics = {
+            "prnu_pct": result.combined,
+            "prnu_uncorrected_pct": uncorrected.combined,
+            "prnu_cross_class_pct": result.cross_class_spread,
+        }
+
+        if result.combined.is_measured:
+            ceiling = dsnu_prnu.fpn_ceiling_snr(result.combined.value / 100.0)
+            metrics["fpn_snr_ceiling"] = Estimate.exact(
+                ceiling,
+                "x",
+                note=(
+                    "the highest SNR a flat scene can reach once PRNU dominates. "
+                    "Independent of brightness, exposure and frame averaging; "
+                    "only flat-fielding raises it"
+                ),
+            )
+
+        if not classes.is_trivial:
+            naive = dsnu_prnu.prnu_naive_across_classes(lit, dark)
+            metrics["prnu_naive_across_classes_pct"] = Estimate.exact(
+                naive * 100.0,
+                "%",
+                note=(
+                    "PRNU computed ignoring pixel classes -- shown only to make "
+                    "the mosaic's contribution visible. Not a property of the "
+                    "sensor's pixel-to-pixel response"
+                ),
+            )
+
+        run.add_metrics(metrics)
+        run.add_figure("prnu_per_class", {k: v.to_dict() for k, v in result.per_class.items()})
+        run.add_figure(
+            "illumination_surface",
+            {
+                "surface": _downsample(surface).tolist(),
+                "peak_to_peak_pct": float(
+                    100.0 * (np.max(surface) - np.min(surface)) / max(np.mean(surface), 1e-9)
+                ),
+            },
+        )
+
+
+def _downsample(image: np.ndarray, target: int = 96) -> np.ndarray:
+    """Shrink a map for embedding in the report without carrying megapixels."""
+    rows, cols = image.shape
+    row_step = max(rows // target, 1)
+    col_step = max(cols // target, 1)
+    return image[::row_step, ::col_step]

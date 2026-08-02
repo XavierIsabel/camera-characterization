@@ -1,0 +1,222 @@
+"""MTF recovery, the full block set, and the rendered report."""
+
+from __future__ import annotations
+
+import math
+import re
+
+import numpy as np
+import pytest
+
+from camchar.acquire.lamp import SyntheticLamp
+from camchar.core.run import BenchConfig, CharacterizationRun, RunConfig
+from camchar.core.synthetic import SensorTruth, SyntheticCamera
+from camchar.metrics import mtf
+from camchar.pipeline import characterize
+from camchar.report.render import render, write_report
+
+
+def synthetic_edge(
+    size: int = 128, angle_deg: float = 5.0, blur_sigma: float = 1.2, seed: int = 3
+) -> np.ndarray:
+    """A slanted step edge blurred by a known Gaussian.
+
+    The MTF of a Gaussian blur is itself a Gaussian, so the expected MTF50 is
+    analytic: ``MTF(f) = exp(-2 (pi sigma f)^2)`` reaches 0.5 at
+    ``f50 = sqrt(ln 2 / 2) / (pi sigma)``. That gives the estimator a truth to
+    be checked against rather than merely a plausible-looking curve.
+    """
+    rows, cols = np.mgrid[0:size, 0:size].astype(np.float64)
+    slope = math.tan(math.radians(angle_deg))
+    distance = cols - (size / 2 + slope * (rows - size / 2))
+
+    # Analytic blurred step: the error function is the exact convolution of a
+    # step with a Gaussian, so no numerical blurring is involved.
+    from math import erf
+
+    edge = np.vectorize(lambda d: 0.5 * (1 + erf(d / (blur_sigma * math.sqrt(2)))))(distance)
+    image = 100.0 + 2000.0 * edge
+    return image + np.random.default_rng(seed).normal(0, 1.0, image.shape)
+
+
+def expected_mtf50(blur_sigma: float) -> float:
+    return math.sqrt(math.log(2) / 2) / (math.pi * blur_sigma)
+
+
+class TestMTF:
+    def test_recovers_known_gaussian_blur(self):
+        sigma = 1.2
+        result = mtf.slanted_edge_mtf(synthetic_edge(blur_sigma=sigma))
+        assert result["mtf50"] == pytest.approx(expected_mtf50(sigma), rel=0.20), (
+            f"MTF50 came out {result['mtf50']:.4f} cy/px; a Gaussian blur of "
+            f"sigma={sigma} px implies {expected_mtf50(sigma):.4f}"
+        )
+
+    def test_sharper_edge_gives_higher_mtf50(self):
+        sharp = mtf.slanted_edge_mtf(synthetic_edge(blur_sigma=0.7))["mtf50"]
+        soft = mtf.slanted_edge_mtf(synthetic_edge(blur_sigma=2.5))["mtf50"]
+        assert sharp > 1.5 * soft
+
+    def test_measures_the_edge_angle(self):
+        result = mtf.slanted_edge_mtf(synthetic_edge(angle_deg=7.0))
+        assert result["angle_deg"] == pytest.approx(7.0, abs=1.0)
+
+    def test_mtf_starts_at_unity_and_falls(self):
+        result = mtf.slanted_edge_mtf(synthetic_edge())
+        curve = result["mtf"]
+        assert curve[0] == pytest.approx(1.0, abs=1e-9)
+        assert curve[-1] < curve[0]
+
+    def test_unusable_slant_is_flagged(self):
+        """A near-vertical edge gives no sub-pixel oversampling."""
+        result = mtf.slanted_edge_mtf(synthetic_edge(angle_deg=0.3))
+        summary = mtf.summarize(result, pixel_pitch_um=5.86)
+        assert summary["mtf50_cycles_per_pixel"].status.value == "DEGRADED"
+        assert "tilt" in summary["mtf50_cycles_per_pixel"].reason
+
+    def test_nyquist_scale_is_attached(self):
+        result = mtf.slanted_edge_mtf(synthetic_edge())
+        summary = mtf.summarize(result, pixel_pitch_um=5.86)
+        # 5.86 um pitch -> 1000/(2*5.86) = 85.3 lp/mm
+        assert summary["nyquist_lp_mm"].value == pytest.approx(85.3, rel=0.01)
+
+
+@pytest.fixture(scope="module")
+def full_run(tmp_path_factory):
+    """A full-profile run, so every block is exercised."""
+    config = RunConfig()
+    config.profile = "full"
+    config.ptc_levels = 16
+    config.dark_frames = 20
+    config.flat_frames = 8
+    config.dark_ramp_points = 4
+    config.max_dark_exposure_s = 0.2
+    config.gain_points = 3
+    config.stability_minutes = 0.05
+    config.stability_period_s = 0.01
+    config.bootstrap_resamples = 30
+
+    camera = SyntheticCamera(SensorTruth(width=64, height=64, seed=51))
+    rate = camera.sensor.photon_rate_for_fraction(1.0, 0.01)
+    lamp = SyntheticLamp(camera, rate)
+    lamp.on()
+
+    from camchar.acquire.b_digital import DigitalIntegrityBlock
+    from camchar.acquire.c_dark import DarkBlock
+    from camchar.acquire.d_ptc import PhotonTransferBlock
+    from camchar.acquire.e_timing import TimingBlock
+    from camchar.acquire.g_stability import StabilityBlock
+    from camchar.acquire.h_spatial import SpatialBlock
+    from camchar.acquire.i_correction import CorrectionEfficacyBlock
+
+    blocks = [
+        DigitalIntegrityBlock(lamp=lamp),
+        DarkBlock(lamp=lamp),
+        PhotonTransferBlock(lamp=lamp),
+        TimingBlock(sustained_seconds=0.5),
+        StabilityBlock(lamp=lamp),
+        SpatialBlock(pixel_pitch_um=5.86),
+        CorrectionEfficacyBlock(lamp=lamp, revalidate_after_s=0.0),
+    ]
+    run = characterize(
+        camera,
+        bench=BenchConfig(
+            source="red LED", wavelength_nm=630.0, source_fwhm_nm=20.0,
+            ambient_temperature_c=22.0,
+        ),
+        config=config,
+        lamp=lamp,
+        root=tmp_path_factory.mktemp("full"),
+        blocks=blocks,
+    )
+    return run
+
+
+class TestFullBlockSet:
+    def test_all_blocks_ran(self, full_run):
+        for name in ("b_digital", "c_dark", "d_ptc", "e_timing", "g_stability",
+                     "h_spatial", "i_correction"):
+            assert name in full_run.blocks_run, (
+                f"{name} did not run: {full_run.blocks_skipped.get(name)}"
+            )
+
+    def test_timing_reports_a_rate(self, full_run):
+        assert full_run.metrics["sustained_fps"].is_measured
+
+    def test_host_timestamped_jitter_is_degraded(self, full_run):
+        """A camera with no frame stamps must not claim to measure its own jitter."""
+        jitter = full_run.metrics["frame_interval_jitter_ms"]
+        assert jitter.status.value == "DEGRADED"
+        assert "upper bound" in jitter.reason
+
+    def test_allan_produces_an_optimum(self, full_run):
+        assert "optimal_averaging_time_s" in full_run.metrics
+
+    def test_flat_fielding_suppresses_fixed_pattern(self, full_run):
+        residual = full_run.metrics["prnu_residual_pct"]
+        before = full_run.metrics["prnu_before_correction_pct"]
+        assert residual.is_measured and before.is_measured
+        assert residual.value < before.value
+
+    def test_nyquist_is_computed_from_pixel_pitch(self, full_run):
+        assert full_run.metrics["nyquist_lp_mm"].value == pytest.approx(85.3, rel=0.01)
+
+    def test_mtf_says_what_it_needs(self, full_run):
+        """Without a target, resolution must say what rig would measure it."""
+        estimate = full_run.metrics["mtf50_cycles_per_pixel"]
+        assert not estimate.is_measured
+        assert "slanted-edge" in estimate.reason
+
+
+class TestReport:
+    def test_renders_without_external_resources(self, full_run):
+        results = CharacterizationRun.load_results(full_run.directory)
+        page = render(results)
+        assert "<!doctype html>" in page
+        for pattern in ("http://", "https://", "//cdn", "src=", "@import"):
+            assert pattern not in page, f"report references an external resource: {pattern}"
+
+    def test_every_metric_appears_with_an_explanation_or_a_budget(self, full_run):
+        results = CharacterizationRun.load_results(full_run.directory)
+        page = render(results)
+        for name in results["metrics"]:
+            assert f'id="m-{name}"' in page, f"{name} missing from the report"
+
+    def test_not_measured_metrics_state_what_is_needed(self, full_run):
+        results = CharacterizationRun.load_results(full_run.directory)
+        page = render(results)
+        assert "not measured" in page
+        assert "Why this status" in page
+
+    def test_headline_is_present(self, full_run):
+        results = CharacterizationRun.load_results(full_run.directory)
+        page = render(results)
+        assert "Shot-noise-limited" in page or "no shot-noise-limited" in page
+
+    def test_contains_no_recommendation_language(self, full_run):
+        """The design forbids the report telling the reader what to do."""
+        results = CharacterizationRun.load_results(full_run.directory)
+        page = render(results).lower()
+        for banned in ("we recommend", "you should upgrade", "recommended upgrade",
+                       "verdict:", "best camera"):
+            assert banned not in page, f"report contains advice: {banned!r}"
+
+    def test_writes_into_the_run_directory(self, full_run):
+        results = CharacterizationRun.load_results(full_run.directory)
+        path = write_report(results)
+        assert path.exists()
+        assert path.parent == full_run.directory
+        assert path.stat().st_size > 40_000
+
+    def test_charts_are_inline_svg(self, full_run):
+        results = CharacterizationRun.load_results(full_run.directory)
+        page = render(results)
+        assert page.count("<svg") >= 4
+        assert 'class="chart-data"' in page
+
+    def test_html_entities_do_not_leak_into_svg_text(self, full_run):
+        """SVG <text> is escaped, so entities there would render literally."""
+        results = CharacterizationRun.load_results(full_run.directory)
+        page = render(results)
+        for match in re.findall(r"<text[^>]*>(.*?)</text>", page, re.DOTALL):
+            assert "&amp;" not in match, f"escaped entity leaked into SVG text: {match!r}"
