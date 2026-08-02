@@ -69,10 +69,13 @@ def preflight(camera: Any, lamp: Lamp, stability_seconds: float = 20.0) -> list[
     if saturation_us is None or plateau <= dark_level * 1.05 + 2.0:
         return checks
 
-    camera.set_exposure_us(int(saturation_us * 0.5))
+    # A quarter of the saturation exposure, not a half: with a soft knee the
+    # response is already clipping at half, and a clipped field reads as
+    # perfectly uniform because every pixel is pinned to the same ceiling.
+    camera.set_exposure_us(max(int(saturation_us * 0.25), low))
     _grab(camera, 2)
-    half = _grab(camera, 4)
-    checks.append(_check_uniformity(half))
+    lit = _grab(camera, 4)
+    checks.append(_check_uniformity(lit, dn_max))
     checks.append(_check_stability(camera, stability_seconds))
     return checks
 
@@ -85,13 +88,33 @@ def _grab(camera: Any, n: int) -> np.ndarray:
 def _find_saturation(
     camera: Any, dn_max: int, low: int, high: int
 ) -> tuple[int | None, float]:
-    """Smallest exposure at which the response plateaus."""
+    """Smallest exposure at which pixels start hitting the ceiling.
+
+    Judged on the *central region*, because that is where the photon-transfer
+    statistics are computed, and by counting saturated pixels rather than
+    watching the frame mean plateau.
+
+    Both details matter under non-uniform illumination. If part of the field is
+    ten times brighter than the rest, the bright part clips early while the dim
+    part keeps integrating, so the frame mean creeps upward for hundreds of
+    milliseconds after the sensor has stopped being useful. Watching the mean
+    then reports a saturation exposure a thousand times too long, and every rung
+    of the resulting sweep sits in the clipped region.
+
+    Two stopping conditions, because either can come first. Pixels piling up at
+    the ADC ceiling is one. The other is the response plateauing, which is what
+    happens when the charge well fills *below* the converter's full scale --
+    common, and on this reference sensor the well tops out at 3826 of 4095
+    codes, so a clipped-pixel test alone would never fire.
+    """
     exposure = max(low, 50)
     previous = -1.0
     for _ in range(30):
         camera.set_exposure_us(int(exposure))
-        mean = float(np.mean(_grab(camera, 1)))
-        if previous > 0 and mean < 1.02 * previous:
+        region = central_region(np.mean(_grab(camera, 1), axis=0), 0.5)
+        saturated = float((region >= 0.99 * dn_max).mean())
+        mean = float(region.mean())
+        if saturated > 0.01 or (previous > 0 and mean < 1.02 * previous):
             return int(exposure), mean
         previous = mean
         if exposure >= high:
@@ -184,8 +207,19 @@ def _check_saturation(
     )
 
 
-def _check_uniformity(frames: np.ndarray) -> Check:
-    region = central_region(np.mean(frames.astype(np.float64), axis=0), 0.5)
+def _check_uniformity(frames: np.ndarray, dn_max: int) -> Check:
+    mean_frame = np.mean(frames.astype(np.float64), axis=0)
+    if float((mean_frame >= 0.99 * dn_max).mean()) > 0.02:
+        return Check(
+            "uniformity",
+            False,
+            "the field is already clipping at the measurement level, so its "
+            "uniformity cannot be judged",
+            "Reduce the source or shorten the exposure and re-check. A clipped "
+            "field reads as perfectly flat because every pixel is pinned to the "
+            "same ceiling.",
+        )
+    region = central_region(mean_frame, 0.5)
     coarse = _coarse(region)
     mean = float(np.mean(coarse))
     if mean <= 0:

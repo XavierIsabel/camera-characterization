@@ -35,9 +35,16 @@ from camchar.metrics.gain import (
     PTCPoint,
     analyze,
     build_curve,
+    central_region,
     read_noise_from_darks,
     snr_curve,
 )
+
+#: Illumination non-uniformity above which the sweep is refused outright. The
+#: 3% figure in :mod:`camchar.metrics.gain` biases full well low and is reported
+#: as such; past this one the gain fit itself stops meaning anything, because
+#: different parts of the field are on different parts of the response curve.
+UNIFORMITY_ABORT = 0.10
 
 
 class PhotonTransferBlock(Block):
@@ -63,6 +70,7 @@ class PhotonTransferBlock(Block):
 
     def acquire(self, camera: Any, run: CharacterizationRun) -> None:
         self.lamp.on()
+        self._require_uniform_field(camera, run)
         saturation_us = self._find_saturation_exposure(camera, run)
         exposures = self._sweep_exposures(camera, saturation_us, run.config)
         run.add_figure("ptc_requested_exposures_us", exposures.tolist())
@@ -134,6 +142,48 @@ class PhotonTransferBlock(Block):
         run.add_figure("ptc_saturation_exposure_us", saturation_us)
         self.lamp.on()
 
+    def _require_uniform_field(self, camera: Any, run: CharacterizationRun) -> None:
+        """Refuse to sweep a field that is too uneven to mean anything.
+
+        The photon-transfer method assumes every pixel is on the same part of
+        its response curve. When the illumination varies by a large factor,
+        part of the field is clipping while part is still in the read-noise
+        floor, and the fitted slope is an average over incompatible regimes --
+        a number that looks entirely reasonable and is not the system gain.
+
+        Milder non-uniformity is handled by cropping and reported as a
+        one-sided bias on full well. This is the case beyond rescue.
+        """
+        low, _ = camera.get_exposure_limits()
+        dn_max = (1 << run.capabilities.bit_depth) - 1
+        self.set_exposure(camera, max(low, 100))
+        frames = self.grab(camera, 4, settle_frames=2)
+        mean_frame = np.mean(frames.astype(np.float64), axis=0)
+
+        if float((mean_frame >= 0.99 * dn_max).mean()) > 0.02:
+            raise BlockAborted(
+                "the field is already clipping at the shortest usable exposure. "
+                "The source is far too bright to sweep; dim it or move it back"
+            )
+
+        region = central_region(mean_frame, 0.5)
+        blurred = _box_blur_region(region)
+        peak, floor = float(np.max(blurred)), float(np.min(blurred))
+        if peak <= 0:
+            raise BlockAborted("no light reaching the sensor")
+        spread = (peak - floor) / float(np.mean(blurred))
+
+        run.add_figure("field_uniformity_at_sweep_start_pct", 100.0 * spread)
+        if spread > UNIFORMITY_ABORT:
+            raise BlockAborted(
+                f"illumination varies by {100 * spread:.0f}% across the measured "
+                f"region (limit {100 * UNIFORMITY_ABORT:.0f}%). Parts of the field "
+                "would saturate while others are still in the noise floor, so the "
+                "fitted gain would be an average over incompatible regimes -- a "
+                "plausible-looking number that is not the system gain. Widen or "
+                "re-centre the illumination so it overfills the sensor, then re-run"
+            )
+
     def _find_saturation_exposure(self, camera: Any, run: CharacterizationRun) -> int:
         """Shortest exposure at which the sensor stops responding.
 
@@ -158,9 +208,18 @@ class PhotonTransferBlock(Block):
         """
         low, high = camera.get_exposure_limits()
 
-        def mean_at(exposure_us: int) -> float:
+        dn_max = (1 << run.capabilities.bit_depth) - 1
+
+        def region_at(exposure_us: int) -> np.ndarray:
             self.set_exposure(camera, int(exposure_us))
-            return float(np.mean(self.grab(camera, 1, settle_frames=2)))
+            frames = self.grab(camera, 1, settle_frames=2)
+            return central_region(np.mean(frames.astype(np.float64), axis=0), 0.5)
+
+        def mean_at(exposure_us: int) -> float:
+            return float(region_at(exposure_us).mean())
+
+        def clipped_at(exposure_us: int) -> float:
+            return float((region_at(exposure_us) >= 0.99 * dn_max).mean())
 
         unsaturated = max(low, 100)
         exposure = unsaturated
@@ -172,10 +231,15 @@ class PhotonTransferBlock(Block):
                 break
             unsaturated = exposure
             exposure = min(int(exposure * 2), high)
-            mean = mean_at(exposure)
-            # Less than 2% growth for a doubling of exposure means the response
-            # has stopped: a linear sensor would have doubled.
-            if mean < 1.02 * previous:
+            region = region_at(exposure)
+            mean = float(region.mean())
+            clipped = float((region >= 0.99 * dn_max).mean())
+            # Two independent stopping conditions. The mean plateau is the
+            # textbook one, but it fails badly when the field is not flat: the
+            # bright part clips while the dim part keeps integrating, so the mean
+            # creeps for hundreds of milliseconds after the sensor stopped being
+            # useful. Counting clipped pixels catches that immediately.
+            if clipped > 0.01 or mean < 1.02 * previous:
                 saturated = exposure
                 break
             previous = mean
@@ -415,6 +479,16 @@ class PhotonTransferBlock(Block):
                 ),
             },
         )
+
+
+def _box_blur_region(image: np.ndarray, blocks: int = 12) -> np.ndarray:
+    """Block-average so pixel noise is not mistaken for illumination structure."""
+    rows, cols = image.shape
+    r, c = max(rows // blocks, 1), max(cols // blocks, 1)
+    trimmed = image[: r * blocks, : c * blocks]
+    if trimmed.size == 0:
+        return image
+    return trimmed.reshape(blocks, r, blocks, c).mean(axis=(1, 3))
 
 
 def _downsample(image: np.ndarray, target: int = 96) -> np.ndarray:

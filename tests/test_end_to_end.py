@@ -295,3 +295,49 @@ class TestTemperatureAccessor:
 
         assert capability.read_temperature(NoTemperature()) is None
         assert not capability.probe(NoTemperature()).has_temperature
+
+
+class TestNonUniformFieldIsRefused:
+    """A badly uneven field must stop the sweep, not bias it.
+
+    Found on the real bench: the illuminated patch landed on one corner, so the
+    frame mean kept creeping for hundreds of milliseconds after the bright part
+    had clipped. Saturation was located a thousand times too long, every sweep
+    rung sat in the clipped region, and the fitted gain would have been an
+    average over incompatible regimes -- a plausible number that is not K.
+    """
+
+    def test_severe_non_uniformity_aborts_the_photon_transfer_block(
+        self, tmp_path, bench, quick_config
+    ):
+        from camchar.acquire.d_ptc import UNIFORMITY_ABORT
+
+        truth = SensorTruth(width=96, height=96, seed=71, illumination_falloff=1.6)
+        camera = SyntheticCamera(truth)
+        rate = camera.sensor.photon_rate_for_fraction(1.0, 0.01)
+        run = characterize(
+            camera,
+            bench=bench,
+            config=quick_config,
+            lamp=SyntheticLamp(camera, rate),
+            root=tmp_path,
+        )
+
+        assert "d_ptc" in run.blocks_skipped
+        reason = run.blocks_skipped["d_ptc"]
+        assert "illumination varies" in reason
+        assert f"{100 * UNIFORMITY_ABORT:.0f}%" in reason
+        assert "overfills the sensor" in reason
+
+    def test_a_flat_field_is_not_refused(self, tmp_path, bench, quick_config):
+        truth = SensorTruth(width=96, height=96, seed=72, illumination_falloff=0.04)
+        camera = SyntheticCamera(truth)
+        rate = camera.sensor.photon_rate_for_fraction(1.0, 0.01)
+        run = characterize(
+            camera,
+            bench=bench,
+            config=quick_config,
+            lamp=SyntheticLamp(camera, rate),
+            root=tmp_path,
+        )
+        assert "d_ptc" in run.blocks_run, run.blocks_skipped.get("d_ptc")
