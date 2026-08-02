@@ -279,3 +279,61 @@ class TestBenchPreflight:
         for check in bench.preflight(camera, lamp, stability_seconds=0.05):
             if not check.ok:
                 assert len(check.advice) > 40, f"{check.name} fails with no advice"
+
+
+class TestAimView:
+    """The alignment view must agree with the gate it is helping you pass."""
+
+    def _camera(self, falloff: float):
+        camera = SyntheticCamera(
+            SensorTruth(width=320, height=200, seed=91, illumination_falloff=falloff)
+        )
+        camera.illumination_e_per_s = camera.sensor.photon_rate_for_fraction(0.6, 0.01)
+        camera.set_exposure_us(10_000)
+        return camera
+
+    def test_flat_field_reads_ready(self):
+        from camchar import aim
+
+        frame = np.asarray(self._camera(0.02).get_frame())
+        stats = aim.analyze_frame(frame, 4095, 60.0)
+        assert stats["ready"]
+        assert stats["uniformity_pct"] < 3.0
+        assert stats["flat_area_pct"] > 90.0
+
+    def test_uneven_field_reads_not_ready(self):
+        from camchar import aim
+
+        frame = np.asarray(self._camera(1.6).get_frame())
+        stats = aim.analyze_frame(frame, 4095, 60.0)
+        assert not stats["ready"]
+        assert stats["uniformity_pct"] > 3.0
+
+    def test_verdict_matches_the_photon_transfer_gate(self):
+        """A field the view calls ready must not then be refused by the sweep.
+
+        The two use the same limit and the same region on purpose; if they drift
+        apart, the operator aims to one target and the run rejects another.
+        """
+        from camchar import aim
+        from camchar.acquire.d_ptc import UNIFORMITY_ABORT
+
+        assert aim.UNIFORMITY_LIMIT <= UNIFORMITY_ABORT
+
+    def test_render_produces_a_valid_png(self):
+        from camchar import aim
+
+        frame = np.asarray(self._camera(0.4).get_frame())
+        png = aim.render(frame, 60.0)
+        assert png.startswith(b"\x89PNG\r\n\x1a\n")
+        # IHDR carries the dimensions; width is fixed by the renderer.
+        width = int.from_bytes(png[16:20], "big")
+        assert width == 480
+
+    def test_dark_frame_reports_not_lit(self):
+        from camchar import aim
+
+        camera = self._camera(0.02)
+        camera.illumination_e_per_s = 0.0
+        frame = np.asarray(camera.get_frame())
+        assert not aim.analyze_frame(frame, 4095, 60.0).get("lit", False)

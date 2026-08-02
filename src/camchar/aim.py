@@ -1,0 +1,360 @@
+"""Live alignment view: point the illumination at the sensor and see it land.
+
+A raw live image is close to useless for this job. The eye is excellent at
+spotting *edges* and hopeless at judging a smooth 3% gradient, which is exactly
+the tolerance that matters -- a field that looks perfectly even by eye can be
+40% down at the corners. So this view does not show the image as a photograph.
+It shows:
+
+* the illumination profile as contour bands at 99 / 97 / 95 / 90 / 75 / 50% of
+  peak, so the flat region is *visible* as a shape rather than inferred;
+* the analysis region (the central half, where photon-transfer statistics are
+  computed) drawn as a box, so aiming becomes "get the flat band to cover the
+  box";
+* a crosshair on the frame centre and a marker on the brightness peak, so the
+  aiming error has a direction;
+* live numbers for the two thresholds that actually gate the measurement.
+
+Exposure is adjusted automatically to keep the peak near 60% of full scale, so
+the view stays usable while the rig is being moved.
+
+Served over plain HTTP with a hand-rolled PNG encoder -- no image library, no
+external assets, so it runs wherever the driver does and can be opened on a
+phone next to the bench.
+"""
+
+from __future__ import annotations
+
+import http.server
+import json
+import socketserver
+import struct
+import threading
+import time
+import zlib
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+
+from camchar.metrics.gain import UNIFORMITY_LIMIT, central_region
+
+#: Contour levels drawn on the profile, as fractions of the peak.
+LEVELS = (0.99, 0.97, 0.95, 0.90, 0.75, 0.50)
+#: Colour per band, dark (near peak) to light (far from it). A single-hue
+#: sequential ramp: this is a magnitude, so a categorical palette would be wrong.
+BAND_COLORS = (
+    (13, 54, 107),
+    (24, 79, 149),
+    (37, 106, 191),
+    (57, 135, 229),
+    (109, 167, 236),
+    (158, 197, 244),
+    (205, 226, 251),
+)
+#: Aim to keep the brightest part here, so the view neither clips nor crawls.
+TARGET_PEAK_FRACTION = 0.60
+
+
+@dataclass
+class AimState:
+    """Latest frame summary, shared between the grab thread and the server."""
+
+    png: bytes = b""
+    stats: dict[str, Any] = field(default_factory=dict)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    running: bool = True
+
+
+def analyze_frame(frame: np.ndarray, dn_max: int, black_level: float) -> dict[str, Any]:
+    """Reduce a frame to the numbers that decide whether aiming is done."""
+    image = frame.astype(np.float64) - black_level
+    coarse = _blocks(image, 24)
+    peak = float(np.max(coarse))
+
+    # "Lit" has to mean clearly above the dark pedestal, not merely positive.
+    # Block-averaging a dark frame still leaves a small positive maximum from
+    # noise alone, so a bare `peak > 0` reports an unlit sensor as lit.
+    block_pixels = max(image.size // coarse.size, 1)
+    noise_floor = 10.0 * float(np.std(image)) / np.sqrt(block_pixels)
+    if peak <= max(noise_floor, 2.0):
+        return {"lit": False}
+
+    rows, cols = coarse.shape
+    py, px = np.unravel_index(int(np.argmax(coarse)), coarse.shape)
+
+    region = _blocks(central_region(image, 0.5), 12)
+    uniformity = float(np.ptp(region) / max(np.mean(region), 1e-9))
+    saturated = float((frame >= 0.99 * dn_max).mean())
+
+    # How much of the frame is within the tolerance band of the peak -- the
+    # single number that says "is the flat part big enough yet".
+    flat_area = float((coarse >= (1.0 - UNIFORMITY_LIMIT) * peak).mean())
+
+    return {
+        "lit": True,
+        "peak_dn": peak,
+        "peak_offset_x": (px - (cols - 1) / 2) / ((cols - 1) / 2),
+        "peak_offset_y": (py - (rows - 1) / 2) / ((rows - 1) / 2),
+        "uniformity_pct": 100.0 * uniformity,
+        "flat_area_pct": 100.0 * flat_area,
+        "saturated_pct": 100.0 * saturated,
+        "mean_dn": float(np.mean(image)),
+        "ready": uniformity <= UNIFORMITY_LIMIT and saturated < 0.001,
+        "limit_pct": 100.0 * UNIFORMITY_LIMIT,
+    }
+
+
+def render(frame: np.ndarray, black_level: float, width: int = 480) -> bytes:
+    """Draw the illumination profile as contour bands, with aiming guides."""
+    image = frame.astype(np.float64) - black_level
+    rows, cols = image.shape
+    height = max(int(width * rows / cols), 1)
+    small = _resize(image, height, width)
+    smooth = _blur(small, 5)
+
+    peak = float(np.max(smooth))
+    canvas = np.zeros((height, width, 3), dtype=np.uint8)
+    if peak <= 0:
+        return _png(canvas)
+
+    ratio = smooth / peak
+    canvas[...] = BAND_COLORS[-1]
+    for index, level in enumerate(LEVELS):
+        canvas[ratio >= level] = BAND_COLORS[index]
+
+    white = (255, 255, 255)
+    amber = (250, 178, 25)
+    # The analysis region: aiming is "cover this box with the darkest band".
+    _box(canvas, height // 4, width // 4, height - height // 4, width - width // 4, white)
+    _cross(canvas, height // 2, width // 2, 9, white)
+
+    py, px = np.unravel_index(int(np.argmax(smooth)), smooth.shape)
+    _cross(canvas, int(py), int(px), 13, amber)
+    return _png(canvas)
+
+
+# ---------------------------------------------------------------------------
+# Acquisition thread
+# ---------------------------------------------------------------------------
+
+
+def _grab_loop(camera: Any, state: AimState, dn_max: int, black_level: float) -> None:
+    while state.running:
+        try:
+            frame = np.asarray(camera.get_frame())
+            stats = analyze_frame(frame, dn_max, black_level)
+
+            # Keep the peak near a usable level so the operator can keep moving
+            # things without the view going black or white.
+            if stats.get("lit"):
+                current = int(camera.get_exposure_us())
+                peak = stats["peak_dn"] + black_level
+                target = TARGET_PEAK_FRACTION * dn_max
+                if peak > 0 and not 0.7 * target < peak < 1.4 * target:
+                    low, high = camera.get_exposure_limits()
+                    scale = min(max(target / peak, 0.25), 4.0)
+                    camera.set_exposure_us(int(min(max(current * scale, low), high)))
+                stats["exposure_us"] = current
+
+            png = render(frame, black_level)
+            with state.lock:
+                state.png, state.stats = png, stats
+        except Exception as exc:
+            with state.lock:
+                state.stats = {"lit": False, "error": str(exc)}
+            time.sleep(0.5)
+
+
+def serve(camera: Any, port: int = 8008, black_level: float = 0.0) -> None:
+    """Run the alignment view until interrupted."""
+    dn_max = (1 << int(camera.get_bit_depth())) - 1
+    state = AimState()
+    worker = threading.Thread(
+        target=_grab_loop, args=(camera, state, dn_max, black_level), daemon=True
+    )
+    worker.start()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args: Any) -> None:  # keep the console clean
+            return
+
+        def do_GET(self) -> None:
+            if self.path.startswith("/frame.png"):
+                with state.lock:
+                    payload = state.png
+                self._send(payload or b"", "image/png")
+            elif self.path.startswith("/stats"):
+                with state.lock:
+                    payload = json.dumps(state.stats).encode()
+                self._send(payload, "application/json")
+            else:
+                self._send(PAGE.encode(), "text/html; charset=utf-8")
+
+        def _send(self, payload: bytes, content_type: str) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(payload)
+
+    class Server(socketserver.ThreadingTCPServer):
+        allow_reuse_address = True
+        daemon_threads = True
+
+    with Server(("0.0.0.0", port), Handler) as httpd:
+        try:
+            httpd.serve_forever()
+        finally:
+            state.running = False
+            worker.join(timeout=2.0)
+
+
+# ---------------------------------------------------------------------------
+# Drawing and PNG encoding, so the page needs no libraries at either end
+# ---------------------------------------------------------------------------
+
+
+def _blocks(image: np.ndarray, n: int) -> np.ndarray:
+    rows, cols = image.shape
+    r, c = max(rows // n, 1), max(cols // n, 1)
+    trimmed = image[: r * n, : c * n]
+    if trimmed.size == 0:
+        return image
+    return trimmed.reshape(n, r, n, c).mean(axis=(1, 3))
+
+
+def _resize(image: np.ndarray, height: int, width: int) -> np.ndarray:
+    rows, cols = image.shape
+    ys = (np.arange(height) * rows // height).clip(0, rows - 1)
+    xs = (np.arange(width) * cols // width).clip(0, cols - 1)
+    return image[np.ix_(ys, xs)]
+
+
+def _blur(image: np.ndarray, size: int) -> np.ndarray:
+    """Small box blur, so pixel noise does not break the contour bands up."""
+    size = max(int(size) | 1, 3)
+    padded = np.pad(image, size // 2, mode="edge")
+    kernel = np.ones(size) / size
+    rows = np.apply_along_axis(lambda r: np.convolve(r, kernel, "valid"), 1, padded)
+    return np.apply_along_axis(lambda c: np.convolve(c, kernel, "valid"), 0, rows)
+
+
+def _box(canvas: np.ndarray, y0: int, x0: int, y1: int, x1: int, color: tuple) -> None:
+    for y in (y0, y1 - 1):
+        canvas[y, x0:x1] = color
+    for x in (x0, x1 - 1):
+        canvas[y0:y1, x] = color
+
+
+def _cross(canvas: np.ndarray, y: int, x: int, size: int, color: tuple) -> None:
+    rows, cols = canvas.shape[:2]
+    canvas[y, max(x - size, 0) : min(x + size, cols)] = color
+    canvas[max(y - size, 0) : min(y + size, rows), x] = color
+
+
+def _png(rgb: np.ndarray) -> bytes:
+    """Minimal RGB PNG encoder, so no image library is needed."""
+    height, width = rgb.shape[:2]
+    raw = b"".join(b"\x00" + rgb[y].tobytes() for y in range(height))
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data))
+            + tag
+            + data
+            + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+        )
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(raw, 6))
+        + chunk(b"IEND", b"")
+    )
+
+
+PAGE = """<!doctype html><html lang=en><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1">
+<title>camchar - aim the illumination</title><style>
+:root{color-scheme:light dark}
+body{margin:0;font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;
+ background:#f9f9f7;color:#0b0b0b}
+@media(prefers-color-scheme:dark){body{background:#0d0d0d;color:#fff}
+ .card{background:#1a1a19!important;border-color:rgba(255,255,255,.1)!important}
+ .muted{color:#898781}}
+.wrap{max-width:940px;margin:0 auto;padding:20px}
+h1{font-size:19px;margin:0 0 2px}
+.muted{color:#52514e;font-size:13px;margin:0 0 16px}
+.card{background:#fcfcfb;border:1px solid rgba(11,11,11,.1);border-radius:10px;
+ padding:16px;margin-bottom:14px}
+img{width:100%;height:auto;border-radius:6px;display:block;image-rendering:pixelated}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px}
+.stat{border-top:1px solid rgba(11,11,11,.1);padding-top:7px}
+.v{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}
+.l{font-size:11px;text-transform:uppercase;letter-spacing:.05em;opacity:.65}
+.verdict{font-size:16px;font-weight:600;padding:12px 14px;border-radius:8px;
+ margin-bottom:14px}
+.ok{background:rgba(12,163,12,.15);color:#0ca30c}
+.no{background:rgba(250,178,25,.18)}
+.key{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12px;margin-top:10px;opacity:.8}
+.key span{display:flex;align-items:center;gap:6px}
+.sw{width:13px;height:13px;border-radius:3px;display:inline-block}
+ol{font-size:13.5px;padding-left:20px}li{margin-bottom:5px}
+</style></head><body><div class=wrap>
+<h1>Aim the illumination</h1>
+<p class=muted>Contour bands show the illumination profile, darkest nearest the
+peak. The white box is the region the measurement uses. Aim until the darkest
+band covers the box.</p>
+<div id=verdict class="verdict no">waiting for frames...</div>
+<div class=card><img id=view src="/frame.png" alt="illumination profile">
+<div class=key>
+ <span><i class=sw style="background:#0d366b"></i>within 1% of peak</span>
+ <span><i class=sw style="background:#256abf"></i>3%</span>
+ <span><i class=sw style="background:#6da7ec"></i>10%</span>
+ <span><i class=sw style="background:#cde2fb"></i>below half peak</span>
+ <span><i class=sw style="background:#fab219"></i>brightest point</span>
+</div></div>
+<div class="card stats" id=stats></div>
+<div class=card><strong style="font-size:14px">If the box is not covered</strong>
+<ol>
+<li>Centre first: move the camera or the source until the amber marker sits on
+    the white crosshair.</li>
+<li>Then widen: back the camera away from the diffuser until the darkest band
+    spreads past the box. The lit patch wants to be well over 25 mm across.</li>
+<li>Remove focusing optics from the path. Flood illumination beats an imaged
+    field stop here &mdash; you want a large diffuse surface overfilling a bare
+    sensor.</li>
+</ol></div></div>
+<script>
+async function tick(){
+ try{
+  const s=await (await fetch('/stats?'+Date.now())).json();
+  document.getElementById('view').src='/frame.png?'+Date.now();
+  const v=document.getElementById('verdict');
+  if(!s.lit){v.className='verdict no';v.textContent=s.error?('camera error: '+s.error)
+    :'no light reaching the sensor';document.getElementById('stats').innerHTML='';}
+  else{
+   v.className='verdict '+(s.ready?'ok':'no');
+   v.textContent=s.ready?('Ready \\u2014 uniformity '+s.uniformity_pct.toFixed(1)
+     +'% across the measured region, inside the '+s.limit_pct.toFixed(0)+'% limit')
+    :('Not yet \\u2014 uniformity '+s.uniformity_pct.toFixed(1)+'% across the measured '
+     +'region, needs '+s.limit_pct.toFixed(0)+'% or better');
+   const f=(n,d=1)=>n.toFixed(d);
+   document.getElementById('stats').innerHTML=[
+    ['uniformity',f(s.uniformity_pct)+'%','in the measured region'],
+    ['flat area',f(s.flat_area_pct,0)+'%','of frame within tolerance'],
+    ['aim error',f(Math.hypot(s.peak_offset_x,s.peak_offset_y)*100,0)+'%','peak off centre'],
+    ['saturated',f(s.saturated_pct,2)+'%','pixels at the ceiling'],
+    ['exposure',s.exposure_us?(s.exposure_us/1000).toFixed(2)+' ms':'-','auto-adjusted'],
+   ].map(([l,val,sub])=>'<div class=stat><span class=v>'+val+'</span>'
+     +'<span class=l>'+l+'</span><div class=l style="text-transform:none;'
+     +'letter-spacing:0">'+sub+'</div></div>').join('');
+  }
+ }catch(e){}
+ setTimeout(tick,700);
+}
+tick();
+</script></body></html>"""

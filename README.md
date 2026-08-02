@@ -9,6 +9,7 @@ produced it, so the bottleneck is visible and the inference is yours.
 uv sync --extra dev                       # analysis + tests, no hardware needed
 uv sync --extra hardware                  # adds qsensors for real cameras
 
+uv run camchar aim   --driver basler                     # live view for aiming the light
 uv run camchar check --driver basler                     # pre-flight the bench
 uv run camchar run --driver synthetic --profile quick    # end to end, no hardware
 uv run camchar run --driver basler --pixel-pitch-um 5.86 # the real thing
@@ -80,7 +81,19 @@ estimators — do not refactor common helpers out of the two sides.
   useful as a *focused point source* for PSF/crosstalk work instead.
 - **Keep the illumination flat.** Photon-transfer statistics use the central half
   of the frame; above ~3% non-uniformity the bright part saturates first and full
-  well reads low. The tool measures the residual uniformity and flags the bias.
+  well reads low, and above 10% the sweep is refused outright because the gain
+  fit stops meaning anything. `camchar aim` gives a live contour view for this —
+  the eye cannot judge a smooth 3% gradient, so a field that looks even by eye
+  can be 40% down at the corners.
+- **The easiest flat field is a diffuser at the camera aperture.** Mounted at the
+  C-mount opening it sits ~17.5 mm from the sensor, far enough that its own grain
+  washes out completely — a bare pixel accepts light over a wide cone, so it
+  integrates over a ~20 mm patch of the diffuser. The diffuser must itself be
+  evenly lit, so keep the source well back rather than focusing a beam onto one
+  spot of it, and blacken the tube interior against inter-reflections. Note in
+  the bench record that this floods the sensor over nearly a hemisphere, whereas
+  normal use has a defined f-number; pixel angular response differs a little, so
+  PRNU measured this way is not identical to PRNU at f/8.
 
 ## Known gaps
 

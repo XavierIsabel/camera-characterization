@@ -180,6 +180,41 @@ def _wrap(text: str, width: int = 74) -> list[str]:
 
 
 @app.command()
+def aim(
+    driver: str = typer.Option("basler", help="qsensors driver name, or 'synthetic'."),
+    serial: str | None = typer.Option(None, help="Pin to a specific camera serial."),
+    port: int = typer.Option(8008, help="Port for the alignment view."),
+) -> None:
+    """Live view for aiming the illumination, in a browser.
+
+    Shows the illumination profile as contour bands with the measured region
+    drawn on it, so aiming becomes "cover the box with the flat band". Exposure
+    is adjusted automatically while you move things. Ctrl-C to stop.
+    """
+    from camchar import aim as aim_view
+    from camchar.pipeline import _select_deepest_format, ensure_black_level_headroom
+
+    with ExitStack() as stack:
+        camera, lamp_control = _open_camera(stack, driver, serial, "none")
+        fmt = _select_deepest_format(camera, RunConfig())
+        level = ensure_black_level_headroom(camera, lamp_control)
+        black = float(camera.get_black_level()) if level else 0.0
+        try:
+            typer.echo(f"Aiming view on http://localhost:{port}  (Ctrl-C to stop)")
+            if fmt:
+                typer.echo(f"  using {fmt['selected']} for the duration")
+            aim_view.serve(camera, port=port, black_level=black)
+        except KeyboardInterrupt:
+            typer.echo("\nstopped")
+        finally:
+            # Leave the camera as it was found, exactly as a run does.
+            if level:
+                camera.set_black_level(level["previous"])
+            if fmt:
+                camera.set_pixel_format(fmt["previous"])
+
+
+@app.command()
 def report(
     directory: Path = typer.Argument(..., help="A run directory containing metrics.json."),
 ) -> None:
