@@ -220,3 +220,62 @@ class TestReport:
         page = render(results)
         for match in re.findall(r"<text[^>]*>(.*?)</text>", page, re.DOTALL):
             assert "&amp;" not in match, f"escaped entity leaked into SVG text: {match!r}"
+
+
+class TestBenchPreflight:
+    """The pre-flight must diagnose the bench, not merely notice it is odd."""
+
+    def _camera(self, rate: float):
+        from camchar.acquire.lamp import SyntheticLamp
+
+        camera = SyntheticCamera(SensorTruth(width=64, height=64, seed=61))
+        lamp = SyntheticLamp(camera, rate_e_per_s=rate)
+        lamp.on()
+        return camera, lamp
+
+    def _named(self, checks, name):
+        return next(c for c in checks if c.name == name)
+
+    def test_no_light_is_reported_as_no_light(self):
+        """A dark frame plateaus instantly, which looks exactly like 'too bright'.
+
+        Getting this wrong sends the operator to dim a lamp that is not on.
+        """
+        from camchar import bench
+        from camchar.acquire.lamp import SyntheticLamp
+
+        camera = SyntheticCamera(SensorTruth(width=64, height=64, seed=62))
+        lamp = SyntheticLamp(camera, rate_e_per_s=0.0)
+        checks = bench.preflight(camera, lamp, stability_seconds=0.05)
+        brightness = self._named(checks, "brightness")
+        assert not brightness.ok
+        assert "no light is reaching the sensor" in brightness.detail
+
+    def test_workable_source_passes(self):
+        from camchar import bench
+
+        camera, lamp = self._camera(
+            SyntheticCamera(SensorTruth(width=64, height=64, seed=61))
+            .sensor.photon_rate_for_fraction(1.0, 0.02)
+        )
+        checks = bench.preflight(camera, lamp, stability_seconds=0.05)
+        assert self._named(checks, "brightness").ok
+        assert self._named(checks, "darkness").ok
+
+    def test_over_bright_source_is_flagged(self):
+        from camchar import bench
+
+        camera, lamp = self._camera(1e12)
+        brightness = self._named(
+            bench.preflight(camera, lamp, stability_seconds=0.05), "brightness"
+        )
+        assert not brightness.ok
+        assert "Too bright" in brightness.advice
+
+    def test_advice_is_actionable_on_every_failure(self):
+        from camchar import bench
+
+        camera, lamp = self._camera(1e12)
+        for check in bench.preflight(camera, lamp, stability_seconds=0.05):
+            if not check.ok:
+                assert len(check.advice) > 40, f"{check.name} fails with no advice"

@@ -129,10 +129,8 @@ def probe(camera: Any) -> Capabilities:
         bit_depth=int(_call(camera, "get_bit_depth", 8) or 8),
         exposure_limits_us=(int(exposure_limits[0]), int(exposure_limits[1])),
         gain_limits=(float(gain_limits[0]), float(gain_limits[1])),
-        # Verified by actually reading, not by asking. The Basler acA1920
-        # answers True to has_temperature_readback() and then returns None for
-        # the reading itself -- a capability flag that promises data the driver
-        # cannot deliver. Trusting the flag would make the dark-current metric
+        # Verified by actually reading, not by asking: a driver that advertises
+        # a capability and then returns None would make the dark-current metric
         # claim a temperature tag it never got.
         has_temperature=_temperature_readable(camera),
         has_tec=bool(_call(camera, "has_tec", False)),
@@ -165,11 +163,34 @@ def _temperature_readable(camera: Any) -> bool:
     """Whether a temperature can actually be read, not merely advertised."""
     if not _call(camera, "has_temperature_readback", False):
         return False
-    for method in ("get_temperature", "get_tec_temperature"):
+    return read_temperature(camera) is not None
+
+
+#: Temperature accessors, most specific first. ``get_sensor_temperature_c`` is
+#: the CameraBase contract for an uncooled sensor's readback; the others are
+#: fallbacks for cooled cameras and for drivers using their own naming.
+TEMPERATURE_METHODS = (
+    "get_sensor_temperature_c",
+    "get_tec_temperature",
+    "get_temperature",
+)
+
+
+def read_temperature(camera: Any) -> float | None:
+    """Sensor temperature in Celsius, or None if this camera has none.
+
+    One place, so the probe and the acquisition blocks can never disagree about
+    which method to call -- they did once, and the result was every dark-current
+    figure silently losing its temperature tag.
+    """
+    for method in TEMPERATURE_METHODS:
         value = _call(camera, method, None)
         if value is not None:
-            return True
-    return False
+            try:
+                return float(value)
+            except (TypeError, ValueError):
+                continue
+    return None
 
 
 #: Bit depth implied by common GenICam pixel-format names.

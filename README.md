@@ -9,11 +9,12 @@ produced it, so the bottleneck is visible and the inference is yours.
 uv sync --extra dev                       # analysis + tests, no hardware needed
 uv sync --extra hardware                  # adds qsensors for real cameras
 
+uv run camchar check --driver basler                     # pre-flight the bench
 uv run camchar run --driver synthetic --profile quick    # end to end, no hardware
 uv run camchar run --driver basler --pixel-pitch-um 5.86 # the real thing
 uv run camchar report runs/<run-id>       # re-render from stored frames
 uv run camchar compare runs/<a> runs/<b>  # two runs, or two cameras
-uv run pytest -q                          # 114 tests, no hardware required
+uv run pytest -q                          # 122 tests, no hardware required
 ```
 
 Design and rationale: `../docs/superpowers/specs/2026-08-02-camera-characterization-design.md`
@@ -41,8 +42,9 @@ where one band is visibly thickest does the job a recommendation box would,
 except you can check it and disagree.
 
 **Talks to `CameraBase`, not to a vendor.** Drives any `qsensors` camera and
-probes what is measurable. Capability flags are *verified*, not trusted — the
-Basler advertises temperature readback and then returns `None`.
+probes what is measurable. Capability flags are *verified by reading*, not
+trusted, and the simulator implements the same method names real drivers do —
+a simulator with its own accessor names once hid a probe bug through every test.
 
 **Pixel classes, not pixels.** All spatial statistics are computed *within* a
 pixel class. On a DoFP polarization sensor the micro-polarizer mosaic is a 5–10%

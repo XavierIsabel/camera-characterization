@@ -115,6 +115,71 @@ def run(
 
 
 @app.command()
+def check(
+    driver: str = typer.Option("basler", help="qsensors driver name, or 'synthetic'."),
+    serial: str | None = typer.Option(None, help="Pin to a specific camera serial."),
+    lamp: str = typer.Option("prompt", help="'prompt' asks you to cover the source."),
+    seconds: float = typer.Option(20.0, help="How long to watch the lamp for drift."),
+) -> None:
+    """Pre-flight the bench before committing to a full run.
+
+    Checks that the source saturates the sensor at a workable exposure, that the
+    illumination is flat enough, that the lamp is not drifting, and that covered
+    really means dark. About a minute, and it catches the setup faults that would
+    otherwise waste the whole acquisition.
+    """
+    from camchar import bench as bench_checks
+    from camchar.pipeline import _select_deepest_format, ensure_black_level_headroom
+
+    with ExitStack() as stack:
+        camera, lamp_control = _open_camera(stack, driver, serial, lamp)
+
+        # Check the bench in the same state the run will use it, or the result
+        # would describe a configuration the measurement never sees.
+        fmt = _select_deepest_format(camera, RunConfig())
+        level = ensure_black_level_headroom(camera, lamp_control)
+        try:
+            if fmt:
+                typer.echo(
+                    f"pixel format  {fmt['previous']} -> {fmt['selected']} "
+                    f"({fmt['bits']}-bit) for the measurement"
+                )
+            if level:
+                typer.echo(
+                    f"black level   {level['previous']} -> {level['selected']} "
+                    f"({level['headroom_sigmas']} sigma of headroom)"
+                )
+            typer.echo("")
+            results = bench_checks.preflight(camera, lamp_control, seconds)
+        finally:
+            if level:
+                camera.set_black_level(level["previous"])
+            if fmt:
+                camera.set_pixel_format(fmt["previous"])
+
+    for result in results:
+        mark = "OK  " if result.ok else "FIX "
+        typer.echo(f"{mark} {result.name:<16} {result.detail}")
+        if result.advice:
+            for line in _wrap(result.advice):
+                typer.echo(f"                      {line}")
+        typer.echo("")
+
+    if all(r.ok for r in results):
+        typer.echo("Bench is ready. Run:  camchar run --driver "
+                   f"{driver} --lamp {lamp} --pixel-pitch-um 5.86")
+    else:
+        typer.echo("Fix the items marked FIX, then re-run this check.")
+        raise typer.Exit(1)
+
+
+def _wrap(text: str, width: int = 74) -> list[str]:
+    import textwrap
+
+    return textwrap.wrap(text, width=width)
+
+
+@app.command()
 def report(
     directory: Path = typer.Argument(..., help="A run directory containing metrics.json."),
 ) -> None:

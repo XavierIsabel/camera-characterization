@@ -98,17 +98,10 @@ class Block(ABC):
 
     @staticmethod
     def temperature(camera: Any) -> float | None:
-        for method in ("get_temperature", "get_tec_temperature"):
-            fn = getattr(camera, method, None)
-            if fn is None:
-                continue
-            try:
-                value = fn()
-                if value is not None:
-                    return float(value)
-            except Exception:
-                continue
-        return None
+        """Sensor temperature in Celsius, via the shared accessor list."""
+        from camchar.core.capability import read_temperature
+
+        return read_temperature(camera)
 
 
 def run_blocks(

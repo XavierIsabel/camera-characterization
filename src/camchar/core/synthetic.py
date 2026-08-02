@@ -337,7 +337,14 @@ class SyntheticCamera:
     def has_temperature_readback(self) -> bool:
         return True
 
-    def get_temperature(self) -> float:
+    def get_sensor_temperature_c(self) -> float:
+        """Named to match the CameraBase contract.
+
+        A simulator that invents its own accessor name lets a probe bug through:
+        camchar once looked for get_temperature(), which the synthetic camera had
+        and the Basler did not, so every synthetic test passed while real runs
+        silently lost their temperature tag.
+        """
         return self._temperature_c
 
     def has_tec(self) -> bool:

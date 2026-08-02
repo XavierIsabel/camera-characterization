@@ -252,3 +252,46 @@ class TestPolarizationCameraEndToEnd:
 
         # The mosaic itself is reported as the calibration constant it is.
         assert run.metrics["prnu_cross_class_pct"].value > 3.0
+
+
+class TestTemperatureAccessor:
+    """Regression: the probe and the blocks must agree on the method name.
+
+    camchar originally looked for ``get_temperature()``, which the synthetic
+    camera happened to have and the Basler did not. Every synthetic test passed
+    while real runs silently dropped the temperature tag off dark current --
+    which, since dark current roughly doubles every 6-8 C, is the one tag that
+    figure cannot do without.
+    """
+
+    def test_synthetic_camera_uses_the_camerabase_contract(self):
+        camera = SyntheticCamera(SensorTruth(width=32, height=32))
+        assert hasattr(camera, "get_sensor_temperature_c")
+        assert camera.get_sensor_temperature_c() is not None
+
+    def test_probe_finds_it(self):
+        from camchar.core import capability
+
+        camera = SyntheticCamera(SensorTruth(width=32, height=32))
+        assert capability.probe(camera).has_temperature
+        assert capability.read_temperature(camera) == pytest.approx(38.0)
+
+    def test_blocks_helper_agrees_with_the_probe(self):
+        from camchar.acquire.blocks import Block
+        from camchar.core import capability
+
+        camera = SyntheticCamera(SensorTruth(width=32, height=32))
+        assert Block.temperature(camera) == capability.read_temperature(camera)
+
+    def test_camera_without_temperature_reports_none(self):
+        class NoTemperature:
+            def has_temperature_readback(self) -> bool:
+                return True
+
+            def get_sensor_temperature_c(self):
+                return None
+
+        from camchar.core import capability
+
+        assert capability.read_temperature(NoTemperature()) is None
+        assert not capability.probe(NoTemperature()).has_temperature
