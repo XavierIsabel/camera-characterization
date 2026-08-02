@@ -165,6 +165,107 @@ def render(frame: np.ndarray, black_level: float, width: int = 480) -> bytes:
 # ---------------------------------------------------------------------------
 
 
+class _Streamer:
+    """Pull frames from a running stream rather than re-arming per frame.
+
+    ``get_frame()`` on aravis starts an acquisition, waits for one buffer and
+    stops again. That is correct for a measurement, where each frame is taken at
+    a deliberate setting, and ruinous for a live view: three stream setups and
+    teardowns per second saturated the acA1920's USB3Vision control channel
+    until it answered ``read_memory timeout`` and stayed wedged.
+
+    Streaming arms once and reads from the ring buffer, which is what the
+    interface is for. Exposure writes have to bracket the stream because the
+    driver stops acquisition before any setter -- so they are done explicitly
+    here rather than left to happen underneath a running stream.
+    """
+
+    #: Longest exposure the view will start from. A previous session can leave
+    #: the camera at seconds-long exposures, and since each frame then takes
+    #: that long, the auto-exposure loop needs minutes to climb back down --
+    #: the view appears frozen while it is in fact working correctly.
+    MAX_STARTUP_EXPOSURE_US = 100_000
+
+    def __init__(self, camera: Any) -> None:
+        self.camera = camera
+        self.streaming = False
+        self._clamp_startup_exposure()
+        self.start()
+
+    def _clamp_startup_exposure(self) -> None:
+        try:
+            low, _ = self.camera.get_exposure_limits()
+            if int(self.camera.get_exposure_us()) > self.MAX_STARTUP_EXPOSURE_US:
+                self.camera.set_exposure_us(max(low, 10_000))
+        except Exception:
+            pass
+
+    def start(self) -> None:
+        if self.streaming:
+            return
+        starter = getattr(self.camera, "start_streaming", None)
+        if starter is None:
+            return
+        # Pin the streaming format to the measurement format. Drivers default
+        # streaming to Mono8 for preview throughput, and an 8-bit frame from a
+        # 12-bit camera saturates at 255 while the saturation test compares
+        # against 4095 -- so a completely clipped field reported 0.5%
+        # uniformity and "ready". A false ready is the worst answer this view
+        # can give, so the format is stated rather than inherited.
+        try:
+            wanted = self.camera.get_pixel_format()
+        except Exception:
+            wanted = None
+        for attempt in ({"pixel_format": wanted} if wanted else {}, {}):
+            try:
+                starter(target_fps=10.0, **attempt)
+                self.streaming = True
+                return
+            except Exception:
+                continue
+        self.streaming = False
+
+    def stop(self) -> None:
+        if not self.streaming:
+            return
+        try:
+            self.camera.stop_streaming()
+        except Exception:
+            pass
+        self.streaming = False
+
+    def frame(self) -> np.ndarray:
+        if self.streaming:
+            return np.asarray(self.camera.get_streaming_frame())
+        return np.asarray(self.camera.get_frame())
+
+    def set_exposure(self, value: int) -> None:
+        """Stop, write, restart -- a setter under a live stream races the buffers."""
+        was_streaming = self.streaming
+        self.stop()
+        self.camera.set_exposure_us(value)
+        if was_streaming:
+            self.start()
+
+    def recover(self) -> None:
+        """Tear the stream down and rebuild it after repeated failures."""
+        self.stop()
+        time.sleep(1.0)
+        self.start()
+
+
+def frame_dn_max(frame: np.ndarray, declared: int) -> int:
+    """Full scale implied by the frame itself, not by the camera's setting.
+
+    A streamed frame can arrive in a different pixel format than the one
+    configured, so trusting the declared bit depth makes a clipped 8-bit frame
+    look like a comfortably unclipped 12-bit one.
+    """
+    if frame.dtype == np.uint8:
+        return 255
+    return declared
+
+
 def _grab_loop(camera: Any, state: AimState, dn_max: int, black_level: float) -> None:
     """Grab, analyze and render at a deliberately modest rate.
 
@@ -177,13 +278,22 @@ def _grab_loop(camera: Any, state: AimState, dn_max: int, black_level: float) ->
     """
     last_exposure_write = 0.0
     consecutive_failures = 0
+    streamer = _Streamer(camera)
 
     while state.running:
         started = time.monotonic()
         try:
-            frame = np.asarray(camera.get_frame())
-            stats = analyze_frame(frame, dn_max, black_level)
+            frame = streamer.frame()
+            actual_max = frame_dn_max(frame, dn_max)
+            stats = analyze_frame(frame, actual_max, black_level)
+            if actual_max != dn_max:
+                stats["format_mismatch"] = (
+                    f"the stream is delivering {actual_max + 1}-level data while "
+                    f"the camera is set to {dn_max + 1} levels; the readings "
+                    "below describe the streamed format"
+                )
             stats["exposure_us"] = int(camera.get_exposure_us())
+            stats["streaming"] = streamer.streaming
             stats["stale"] = False
 
             # Clipping is corrected promptly rather than waiting out the settle
@@ -194,7 +304,7 @@ def _grab_loop(camera: Any, state: AimState, dn_max: int, black_level: float) ->
                 0.4 if clipping else EXPOSURE_SETTLE_S
             )
             if stats.get("lit") and settled and _retarget_exposure(
-                camera, stats, dn_max, black_level
+                streamer, stats, dn_max, black_level
             ):
                 last_exposure_write = started
 
@@ -216,6 +326,13 @@ def _grab_loop(camera: Any, state: AimState, dn_max: int, black_level: float) ->
                 }
             # Back off progressively; hammering a wedged link keeps it wedged.
             time.sleep(min(0.5 * consecutive_failures, 5.0))
+            # A few failures in a row means the stream itself is gone, not that
+            # one buffer was late. Rebuild it rather than retrying into a hole.
+            if consecutive_failures % 5 == 0:
+                try:
+                    streamer.recover()
+                except Exception:
+                    pass
             continue
 
         elapsed = time.monotonic() - started
@@ -224,9 +341,10 @@ def _grab_loop(camera: Any, state: AimState, dn_max: int, black_level: float) ->
 
 
 def _retarget_exposure(
-    camera: Any, stats: dict[str, Any], dn_max: int, black_level: float
+    streamer: Any, stats: dict[str, Any], dn_max: int, black_level: float
 ) -> bool:
     """Nudge exposure toward the target peak. Returns True if it wrote."""
+    camera = streamer.camera if hasattr(streamer, "camera") else streamer
     peak = stats["peak_dn"] + black_level
     target = TARGET_PEAK_FRACTION * dn_max
     if peak <= 0:
@@ -246,7 +364,10 @@ def _retarget_exposure(
     wanted = int(min(max(current * scale, low), high))
     if wanted == current:
         return False
-    camera.set_exposure_us(wanted)
+    if hasattr(streamer, "set_exposure"):
+        streamer.set_exposure(wanted)
+    else:
+        camera.set_exposure_us(wanted)
     return True
 
 
@@ -292,7 +413,7 @@ def serve(camera: Any, port: int = 8008, black_level: float = 0.0) -> None:
             httpd.serve_forever()
         finally:
             state.running = False
-            worker.join(timeout=2.0)
+            worker.join(timeout=4.0)
 
 
 # ---------------------------------------------------------------------------

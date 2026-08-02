@@ -451,3 +451,28 @@ class TestAimView:
             for x in range(0, len(row), 3):
                 colors.add(tuple(row[x : x + 3]))
         return colors
+
+    def test_full_scale_comes_from_the_frame_not_the_setting(self):
+        """A streamed 8-bit frame must not be judged against a 12-bit ceiling.
+
+        Found live: qsensors switches streaming to Mono8 for throughput. The
+        frame saturated at 255 while the clipping test compared against 4095,
+        so a fully clipped field reported 0.5% uniformity and READY. A false
+        ready is the worst answer this view can give.
+        """
+        from camchar import aim
+
+        eight_bit = np.full((64, 96), 255, dtype=np.uint8)
+        assert aim.frame_dn_max(eight_bit, 4095) == 255
+        twelve_bit = np.full((64, 96), 4095, dtype=np.uint16)
+        assert aim.frame_dn_max(twelve_bit, 4095) == 4095
+
+        # Judged correctly, a pinned 8-bit frame is clipped, not ready.
+        stats = aim.analyze_frame(eight_bit, aim.frame_dn_max(eight_bit, 4095), 0.0)
+        assert stats["saturated_pct"] > 99.0
+        assert stats["uniformity_valid"] is False
+        assert not stats["ready"]
+
+        # Judged against the wrong ceiling it looks perfect -- the bug.
+        wrong = aim.analyze_frame(eight_bit, 4095, 0.0)
+        assert wrong["ready"], "this is the failure mode the guard exists for"
