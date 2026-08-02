@@ -395,3 +395,59 @@ class TestAimView:
         assert stats["saturated_pct"] > 1.0
         assert stats["uniformity_valid"] is False
         assert not stats["ready"]
+
+    def test_render_shows_distinct_contour_bands(self):
+        """The bands must actually be distinguishable, not one flat colour.
+
+        The contour loop originally painted levels in descending order. Each
+        level's mask contains every higher level's, so the widest band
+        overwrote all the narrow ones and every field rendered as a single
+        colour -- the view looked plausible and carried no information at all.
+        """
+        from camchar import aim
+
+        # A smooth radial gradient: should occupy several bands.
+        rows, cols = 200, 320
+        yy, xx = np.mgrid[0:rows, 0:cols]
+        r2 = ((yy - rows / 2) / (rows / 2)) ** 2 + ((xx - cols / 2) / (cols / 2)) ** 2
+        frame = (60 + 2000 * (1.0 - 0.35 * r2)).astype(np.uint16)
+
+        png = aim.render(frame, 60.0)
+        colors = self._png_colors(png)
+        band_colors = {c for c in colors if c in set(aim.BAND_COLORS)}
+        assert len(band_colors) >= 4, (
+            f"expected several contour bands, got {len(band_colors)}: {band_colors}"
+        )
+
+    def test_a_flat_field_renders_as_the_darkest_band(self):
+        from camchar import aim
+
+        frame = np.full((200, 320), 2000, dtype=np.uint16)
+        colors = self._png_colors(aim.render(frame, 60.0))
+        assert aim.BAND_COLORS[0] in colors, "a flat field should be the peak band"
+
+    @staticmethod
+    def _png_colors(png: bytes) -> set[tuple[int, int, int]]:
+        """Decode a PNG produced by aim.render back to its distinct colours."""
+        import struct
+        import zlib
+
+        pos, width, height, idat = 8, 0, 0, b""
+        while pos < len(png):
+            length = struct.unpack(">I", png[pos : pos + 4])[0]
+            tag = png[pos + 4 : pos + 8]
+            data = png[pos + 8 : pos + 8 + length]
+            if tag == b"IHDR":
+                width, height = struct.unpack(">II", data[:8])
+            elif tag == b"IDAT":
+                idat += data
+            pos += 12 + length
+
+        raw = zlib.decompress(idat)
+        stride = width * 3 + 1
+        colors = set()
+        for y in range(height):
+            row = raw[y * stride + 1 : (y + 1) * stride]
+            for x in range(0, len(row), 3):
+                colors.add(tuple(row[x : x + 3]))
+        return colors

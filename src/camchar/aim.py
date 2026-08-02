@@ -142,7 +142,11 @@ def render(frame: np.ndarray, black_level: float, width: int = 480) -> bytes:
 
     ratio = smooth / peak
     canvas[...] = BAND_COLORS[-1]
-    for index, level in enumerate(LEVELS):
+    # Paint from the lowest threshold upward. Each level's mask *contains* every
+    # higher level's, so painting in descending order lets the widest band
+    # overwrite all the narrow ones and the whole field collapses to a single
+    # flat colour -- which is exactly what it did.
+    for index, level in reversed(list(enumerate(LEVELS))):
         canvas[ratio >= level] = BAND_COLORS[index]
 
     white = (255, 255, 255)
