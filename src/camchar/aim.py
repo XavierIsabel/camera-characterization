@@ -54,6 +54,23 @@ BAND_COLORS = (
 )
 #: Aim to keep the brightest part here, so the view neither clips nor crawls.
 TARGET_PEAK_FRACTION = 0.60
+#: Seconds between grabs. The page refreshes at 0.7 s, so grabbing faster buys
+#: nothing and costs a great deal: on aravis each get_frame() starts and stops
+#: an acquisition, and running that flat out saturates the USB3Vision control
+#: channel until it answers with read_memory timeouts.
+GRAB_INTERVAL_S = 0.35
+#: Minimum seconds between exposure writes. Every write calls the driver's
+#: stop-if-acquiring path, so frequent writes fight the acquisition itself.
+EXPOSURE_SETTLE_S = 1.5
+#: Only correct exposure once the peak is outside this band around the target.
+#: A tight band makes the loop chase noise and write constantly.
+EXPOSURE_DEADBAND = (0.45, 1.8)
+#: Clipped fraction above which exposure is cut regardless of the deadband.
+#: Saturation is never "close enough": clipped pixels all read the same value,
+#: so a clipped field reports flattering uniformity. Left to the deadband alone
+#: a peak at 1.67x target counted as acceptable while 43% of the frame was
+#: pinned at the ceiling.
+CLIPPING_LIMIT = 0.001
 
 
 @dataclass
@@ -93,6 +110,11 @@ def analyze_frame(frame: np.ndarray, dn_max: int, black_level: float) -> dict[st
 
     return {
         "lit": True,
+        # Uniformity measured on a clipped field is wrong in a specific and
+        # dangerous direction: it reads *better* than the truth, because every
+        # clipped pixel reports the same value. Reporting the number anyway
+        # would have the operator aiming at a target already met on paper.
+        "uniformity_valid": bool(saturated <= CLIPPING_LIMIT),
         "peak_dn": peak,
         "peak_offset_x": (px - (cols - 1) / 2) / ((cols - 1) / 2),
         "peak_offset_y": (py - (rows - 1) / 2) / ((rows - 1) / 2),
@@ -140,30 +162,88 @@ def render(frame: np.ndarray, black_level: float, width: int = 480) -> bytes:
 
 
 def _grab_loop(camera: Any, state: AimState, dn_max: int, black_level: float) -> None:
+    """Grab, analyze and render at a deliberately modest rate.
+
+    The pacing here is the whole difference between a working view and a camera
+    that stops answering. Running get_frame() flat out drove the acA1920 into
+    ``USB3Vision read_memory timeout`` within a minute, because each call starts
+    and stops an acquisition and each exposure write goes through the driver's
+    stop-if-acquiring path. Grabbing three times a second and writing exposure
+    at most every second and a half is plenty for a view that refreshes at 0.7 s.
+    """
+    last_exposure_write = 0.0
+    consecutive_failures = 0
+
     while state.running:
+        started = time.monotonic()
         try:
             frame = np.asarray(camera.get_frame())
             stats = analyze_frame(frame, dn_max, black_level)
+            stats["exposure_us"] = int(camera.get_exposure_us())
+            stats["stale"] = False
 
-            # Keep the peak near a usable level so the operator can keep moving
-            # things without the view going black or white.
-            if stats.get("lit"):
-                current = int(camera.get_exposure_us())
-                peak = stats["peak_dn"] + black_level
-                target = TARGET_PEAK_FRACTION * dn_max
-                if peak > 0 and not 0.7 * target < peak < 1.4 * target:
-                    low, high = camera.get_exposure_limits()
-                    scale = min(max(target / peak, 0.25), 4.0)
-                    camera.set_exposure_us(int(min(max(current * scale, low), high)))
-                stats["exposure_us"] = current
+            # Clipping is corrected promptly rather than waiting out the settle
+            # timer, because until it clears every other number on the page is
+            # optimistic.
+            clipping = stats.get("saturated_pct", 0.0) / 100.0 > CLIPPING_LIMIT
+            settled = started - last_exposure_write > (
+                0.4 if clipping else EXPOSURE_SETTLE_S
+            )
+            if stats.get("lit") and settled and _retarget_exposure(
+                camera, stats, dn_max, black_level
+            ):
+                last_exposure_write = started
 
             png = render(frame, black_level)
             with state.lock:
                 state.png, state.stats = png, stats
+            consecutive_failures = 0
         except Exception as exc:
+            consecutive_failures += 1
+            # Mark the frame stale rather than leaving a good-looking image on
+            # screen beside an error: a stale profile is worse than no profile,
+            # because it is aimed at while it no longer describes the bench.
             with state.lock:
-                state.stats = {"lit": False, "error": str(exc)}
-            time.sleep(0.5)
+                state.stats = {
+                    "lit": False,
+                    "error": str(exc),
+                    "stale": True,
+                    "failures": consecutive_failures,
+                }
+            # Back off progressively; hammering a wedged link keeps it wedged.
+            time.sleep(min(0.5 * consecutive_failures, 5.0))
+            continue
+
+        elapsed = time.monotonic() - started
+        if elapsed < GRAB_INTERVAL_S:
+            time.sleep(GRAB_INTERVAL_S - elapsed)
+
+
+def _retarget_exposure(
+    camera: Any, stats: dict[str, Any], dn_max: int, black_level: float
+) -> bool:
+    """Nudge exposure toward the target peak. Returns True if it wrote."""
+    peak = stats["peak_dn"] + black_level
+    target = TARGET_PEAK_FRACTION * dn_max
+    if peak <= 0:
+        return False
+    ratio = peak / target
+    if stats.get("saturated_pct", 0.0) / 100.0 > CLIPPING_LIMIT:
+        # The measured peak understates the true one once pixels clip -- they
+        # cannot report higher than the ceiling -- so the ratio is a lower
+        # bound. Force a decisive cut rather than trusting it.
+        ratio = max(ratio, 1.0 / EXPOSURE_DEADBAND[0])
+    elif EXPOSURE_DEADBAND[0] < ratio < EXPOSURE_DEADBAND[1]:
+        return False
+
+    low, high = camera.get_exposure_limits()
+    current = int(camera.get_exposure_us())
+    scale = min(max(1.0 / ratio, 0.3), 3.0)
+    wanted = int(min(max(current * scale, low), high))
+    if wanted == current:
+        return False
+    camera.set_exposure_us(wanted)
+    return True
 
 
 def serve(camera: Any, port: int = 8008, black_level: float = 0.0) -> None:
@@ -303,6 +383,8 @@ img{width:100%;height:auto;border-radius:6px;display:block;image-rendering:pixel
 .key span{display:flex;align-items:center;gap:6px}
 .sw{width:13px;height:13px;border-radius:3px;display:inline-block}
 ol{font-size:13.5px;padding-left:20px}li{margin-bottom:5px}
+.stalemsg{font-size:12.5px;color:#d03b3b;margin-top:8px;font-weight:600}
+img.stale{filter:grayscale(1) opacity(.35)}
 </style></head><body><div class=wrap>
 <h1>Aim the illumination</h1>
 <p class=muted>Contour bands show the illumination profile, darkest nearest the
@@ -310,6 +392,8 @@ peak. The white box is the region the measurement uses. Aim until the darkest
 band covers the box.</p>
 <div id=verdict class="verdict no">waiting for frames...</div>
 <div class=card><img id=view src="/frame.png" alt="illumination profile">
+<div id=stale class=stalemsg hidden>frame is stale &mdash; the profile below no
+longer describes the bench</div>
 <div class=key>
  <span><i class=sw style="background:#0d366b"></i>within 1% of peak</span>
  <span><i class=sw style="background:#256abf"></i>3%</span>
@@ -332,19 +416,27 @@ band covers the box.</p>
 async function tick(){
  try{
   const s=await (await fetch('/stats?'+Date.now())).json();
-  document.getElementById('view').src='/frame.png?'+Date.now();
+  if(!s.stale) document.getElementById('view').src='/frame.png?'+Date.now();
   const v=document.getElementById('verdict');
+  const img=document.getElementById('view'), st=document.getElementById('stale');
+  img.classList.toggle('stale', !!s.stale); st.hidden=!s.stale;
   if(!s.lit){v.className='verdict no';v.textContent=s.error?('camera error: '+s.error)
     :'no light reaching the sensor';document.getElementById('stats').innerHTML='';}
   else{
    v.className='verdict '+(s.ready?'ok':'no');
+   if(s.uniformity_valid===false){
+    v.textContent='Clipping \\u2014 '+s.saturated_pct.toFixed(0)+'% of pixels are at the '
+     +'ceiling, so uniformity cannot be judged yet (a clipped field always looks '
+     +'flat). Exposure is being cut automatically; wait a few seconds.';
+   } else
    v.textContent=s.ready?('Ready \\u2014 uniformity '+s.uniformity_pct.toFixed(1)
      +'% across the measured region, inside the '+s.limit_pct.toFixed(0)+'% limit')
     :('Not yet \\u2014 uniformity '+s.uniformity_pct.toFixed(1)+'% across the measured '
      +'region, needs '+s.limit_pct.toFixed(0)+'% or better');
    const f=(n,d=1)=>n.toFixed(d);
    document.getElementById('stats').innerHTML=[
-    ['uniformity',f(s.uniformity_pct)+'%','in the measured region'],
+    ['uniformity',(s.uniformity_valid===false?'\\u2014':f(s.uniformity_pct)+'%'),
+      s.uniformity_valid===false?'unmeasurable while clipping':'in the measured region'],
     ['flat area',f(s.flat_area_pct,0)+'%','of frame within tolerance'],
     ['aim error',f(Math.hypot(s.peak_offset_x,s.peak_offset_y)*100,0)+'%','peak off centre'],
     ['saturated',f(s.saturated_pct,2)+'%','pixels at the ceiling'],

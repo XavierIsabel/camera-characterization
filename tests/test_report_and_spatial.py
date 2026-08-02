@@ -337,3 +337,61 @@ class TestAimView:
         camera.illumination_e_per_s = 0.0
         frame = np.asarray(camera.get_frame())
         assert not aim.analyze_frame(frame, 4095, 60.0).get("lit", False)
+
+    def test_clipping_overrides_the_exposure_deadband(self):
+        """Saturation is never 'close enough'.
+
+        Found live: with 43% of the frame pinned at the ceiling, the peak sat at
+        1.67x the target -- inside the deadband -- so the loop never corrected,
+        and the page reported a flattering 21% uniformity on a field that was
+        largely clipped. A clipped field always looks flat.
+        """
+        from camchar import aim
+
+        class Cam:
+            def __init__(self):
+                self.exposure = 8000
+
+            def get_exposure_us(self):
+                return self.exposure
+
+            def set_exposure_us(self, value):
+                self.exposure = int(value)
+
+            def get_exposure_limits(self):
+                return (40, 10_000_000)
+
+        camera = Cam()
+        clipped = {"peak_dn": 4095.0, "saturated_pct": 43.3}
+        assert aim._retarget_exposure(camera, clipped, 4095, 0.0)
+        assert camera.exposure < 8000, "exposure must be cut when the field clips"
+
+        settled = Cam()
+        fine = {"peak_dn": 0.6 * 4095, "saturated_pct": 0.0}
+        assert not aim._retarget_exposure(settled, fine, 4095, 0.0)
+        assert settled.exposure == 8000
+
+    def test_uniformity_is_withheld_while_clipping(self):
+        """A clipped field must not report a uniformity number at all.
+
+        The sensor here has a well larger than the converter's range, so the ADC
+        clips first -- which is the acA1920's behaviour and what the view can
+        detect from a single frame. A sensor whose well fills *below* full scale
+        flattens without any pixel reaching the ceiling; that case is invisible
+        from one frame and is caught instead by the run's own uniformity gate.
+        """
+        from camchar import aim
+
+        camera = SyntheticCamera(
+            SensorTruth(
+                width=320, height=200, seed=93, illumination_falloff=0.02,
+                full_well_e=25_000.0,
+            )
+        )
+        camera.illumination_e_per_s = camera.sensor.photon_rate_for_fraction(0.6, 0.01)
+        camera.set_exposure_us(200_000)
+        stats = aim.analyze_frame(np.asarray(camera.get_frame()), 4095, 60.0)
+
+        assert stats["saturated_pct"] > 1.0
+        assert stats["uniformity_valid"] is False
+        assert not stats["ready"]
