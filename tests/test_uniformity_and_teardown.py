@@ -367,3 +367,66 @@ def test_darkness_check_reports_where_a_leak_enters():
     assert "top" in _accumulation_shape(frame)
 
     assert "flat" in _accumulation_shape(np.ones((64, 64)) * 5.0)
+
+
+# --- defect 4: a shadow is not a dead pixel ---------------------------------
+
+
+def _flat_pair(response_map: np.ndarray, pedestal: float = 126.0):
+    """A (flat, dark) stack pair with a given per-pixel response."""
+    rng = np.random.default_rng(11)
+    dark = rng.normal(pedestal, 0.8, size=(2, *response_map.shape))
+    flat = dark + response_map
+    return flat, dark
+
+
+def test_a_shadow_is_not_a_dead_pixel():
+    """Dust on the diffuser halves the light reaching a patch of pixels.
+
+    Those pixels are working perfectly. The old threshold of 0.5x median
+    called them dead: three runs reported 1468, then 1054, then 0 "dead"
+    pixels as the optical path changed, and the pixels flagged on the first
+    run measured 100.1% of median on the third. Nothing in any run responded
+    below 29.7% of median -- there were never any dead pixels at all.
+    """
+    from camchar.metrics.defects import find_dead_pixels
+
+    response = np.full((128, 128), 1800.0)
+    response[40:60, 40:60] *= 0.45  # a dust shadow, pixels still responding
+    flat, dark = _flat_pair(response)
+
+    result = find_dead_pixels(flat.mean(axis=0), dark.mean(axis=0))
+    assert result.count == 0, (
+        f"{result.count} pixels responding at 45% of median were called dead; "
+        "a shadow is not a broken photodiode"
+    )
+
+
+def test_genuinely_dead_pixels_are_still_found():
+    """A broken photodiode responds at essentially zero, not at 45%."""
+    from camchar.metrics.defects import find_dead_pixels
+
+    response = np.full((128, 128), 1800.0)
+    rng = np.random.default_rng(3)
+    ys, xs = rng.integers(0, 128, 40), rng.integers(0, 128, 40)
+    response[ys, xs] = 0.0
+    flat, dark = _flat_pair(response)
+
+    result = find_dead_pixels(flat.mean(axis=0), dark.mean(axis=0))
+    assert result.count == len({*zip(ys.tolist(), xs.tolist())}), (
+        f"expected the injected dead pixels, found {result.count}"
+    )
+
+
+def test_dead_pixels_are_found_even_inside_a_shadow():
+    """The two effects are independent: a dead pixel in a shadowed region is
+    still dead, and must not be masked by the shadow around it."""
+    from camchar.metrics.defects import find_dead_pixels
+
+    response = np.full((128, 128), 1800.0)
+    response[40:60, 40:60] *= 0.45
+    response[50, 50] = 0.0  # one genuinely dead pixel, inside the shadow
+    flat, dark = _flat_pair(response)
+
+    result = find_dead_pixels(flat.mean(axis=0), dark.mean(axis=0))
+    assert result.count == 1, f"expected exactly the dead pixel, got {result.count}"

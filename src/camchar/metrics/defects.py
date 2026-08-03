@@ -129,13 +129,38 @@ def find_hot_pixels(
 
 
 def find_dead_pixels(
-    flat_mean: NDArray, dark_mean: NDArray, threshold_fraction: float = 0.5
+    flat_mean: NDArray, dark_mean: NDArray, threshold_fraction: float = 0.2
 ) -> DefectMap:
     """Pixels responding at less than ``threshold_fraction`` of the median.
 
     Uses a fractional threshold rather than a sigma one: a dead pixel is not a
     statistical outlier of the response distribution, it is a pixel whose
     response is qualitatively absent.
+
+    **The threshold has to mean "absent", and 0.5 did not.** A pixel returning
+    half the light of its neighbours is working; it is in a shadow. Dust on a
+    diffuser, a fingerprint on the cover glass, or structure in the
+    illumination all produce patches at 40-50% of median, and this test called
+    every one of them a broken photodiode.
+
+    That is not hypothetical. Three runs on the same camera reported 1468, then
+    1054, then 0 dead pixels as the optical path was rearranged between them --
+    and the pixels flagged on the first run measured 100.1% of median on the
+    third. They were never dead. Across all three runs *nothing responded below
+    29.7% of median*, and the flagged population piled up against the 0.5 cut
+    (median 0.43, 95th percentile 0.49), which is the signature of an arbitrary
+    threshold slicing the tail of a continuous distribution rather than finding
+    a separate population of broken silicon.
+
+    At 0.2 all three runs report zero, which is the truth about that sensor. A
+    real dead pixel -- broken photodiode, blocked microlens -- returns close to
+    nothing, so a fifth of the median is still generous.
+
+    A local reference instead of a global median was tried first, on the
+    reasoning that a dead pixel deviates from its neighbours while a shadow
+    *is* its neighbours. It only removed a third of the false positives,
+    because shadows smaller than the smoothing window still stand out. The
+    threshold was the wrong number, not the reference.
     """
     response = as_float(flat_mean) - as_float(dark_mean)
     median = float(np.median(response))

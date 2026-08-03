@@ -36,14 +36,14 @@ Keep this open while you read; every session refers back to it.
 | read-noise excess kurtosis | **3.89** | 3.82 | 3.12 | **not Gaussian** |
 | noisy pixels | 1283 (0.0557%) | 1263 | 1003 | |
 | hot pixels | 190 (0.0082%) | 190 | 387 | |
-| dead pixels | **0** | 1054 (cluster 140 px) | 1468 (cluster 214 px) | **see Session 5** |
+| dead pixels | **0** | **0** | **0** | never any — see Session 5 |
 | full well | **33 520 e⁻** | 34 158 | 33 978 | ok |
 | saturation | 3968 DN (96.9% of 4095) | 3964 | 3962 | ok |
 | dynamic range | **5383 × = 74.62 dB** | 5379 = 74.61 | 5256 = 74.41 | ok |
 | SNR max (shot-limited ideal) | **183.1** | 184.8 | 184.3 | ok |
 | FPN SNR ceiling (1/PRNU) | **201.8** | 46.8 | 39.5 | never reached |
 | sensitivity threshold | 12.97 e⁻ | 13.22 | 13.45 | ok |
-| linearity error | −8.01% / +0.83% | −5.69% / +0.98% | −5.85% / +0.98% | ok — **but see Session 6** |
+| linearity error | −8.01% / +0.83% | −5.69% / +0.98% | −5.85% / +0.98% | ok — **the headline misleads, see Session 6** |
 | **PRNU** (after surface fit) | **0.496%** | 2.135% | 2.530% | ok |
 | PRNU (before surface fit) | 0.601% | 2.249% | 2.553% | |
 | DSNU | 0.824 e⁻ | 0.845 | 0.853 | **degraded** |
@@ -490,44 +490,57 @@ temperature*. This is exactly the bug that section 9a of the design doc
 describes: camchar was calling the wrong temperature method and silently
 dropping the tag, and every synthetic test passed anyway.
 
-### The defect geometry — read the clustering, not just the count
+### The defect geometry — and the defects that were never there
 
-The count is the least interesting thing about a defect population. What matters
-is whether the defects are isolated or clustered — and across three runs, yours
-answered a question by changing:
+The count is the least interesting thing about a defect population; the geometry
+matters more. But the first question is whether the population is real at all,
+and here it was not.
 
-| class | Aug-02 | Aug-03 am | **Aug-03 pm** | largest cluster |
-|---|---|---|---|---|
-| hot | 387 | 190 | **190** (0.008%) | 2 px |
-| noisy | 1003 | 1263 | **1283** (0.056%) | 2 px |
-| **dead** | **1468** | 1054 | **0** | was 214 px, then 140 px, now none |
+| class | Aug-02 | Aug-03 am | Aug-03 pm |
+|---|---|---|---|
+| hot | 387 (0.017%) | 190 | **190** (0.008%) |
+| noisy | 1003 (0.044%) | 1263 | **1283** (0.056%) |
+| dead — as first reported | 1468, largest cluster 214 px | 1054, cluster 140 px | 0 |
+| **dead — corrected** | **0** | **0** | **0** |
 
 Hot and noisy pixels are **isolated and scattered**, which is what individual
-silicon defects look like — randomly distributed, a couple of pixels at most in
-any group. Unremarkable for a sensor of this class, and stable across runs,
-which is what a genuine sensor property does.
+silicon defects look like: randomly distributed, a couple of pixels at most in
+any group, and stable across runs. That stability is what a genuine sensor
+property looks like — it does not care what you do to the lamp.
 
-Dead pixels were the opposite. In the first run **1466 of 1468 were clustered**,
-the largest single blob spanning **214 contiguous pixels**. That is not a
-statistical population of defects — that is a *blemish*: debris on the cover
-glass, a shadow in the illumination path, or a localized fabrication fault.
+**The dead pixels were not dead.** The count went 1468 → 1054 → 0 as the optical
+path was rearranged, which already ruled out silicon: a fixed defect cannot
+move. Tracing the specific pixels settled it — the ones flagged on Aug-02
+measured **100.1%** and **99.8%** of median response in the two later runs.
 
-Why the distinction matters practically: a scattered dead pixel is trivially
-repaired by interpolating from its neighbours, which are all good. A 214-pixel
-connected region has interior pixels with **no** good neighbours, so
-interpolation invents data there rather than recovering it. Mask it, do not
-repair it.
+The distribution is the clincher:
 
-**And then it moved, and then it vanished** — 214 px, then 140 px, then nothing,
-as the optical path was rearranged between runs. A fixed defect in silicon
-cannot do that. So it was never dead silicon; it was something in front of the
-sensor.
+```
+Aug-02 "dead" population, as a fraction of median response:
+  min 0.297 | median 0.428 | 95th 0.493 | max 0.500
 
-Treat the zero with some suspicion rather than relief. Dead pixels are found by
-non-response under illumination, and this run's field was both dimmer and far
-flatter than the earlier ones, so the classifier was working on quite different
-data. Before recording "no dead pixels" as a property of this sensor, confirm it
-on one more run.
+count below each threshold:      Aug-02   Aug-03 am   Aug-03 pm
+  0.50  (the old rule)             1469        1054           0
+  0.30                                4          12           0
+  0.20                                0           0           0
+```
+
+**Nothing in any run responds below 29.7% of median.** A dead pixel — broken
+photodiode, blocked microlens — returns close to nothing. The flagged population
+piles up against the 0.50 cut, which is the signature of an arbitrary threshold
+slicing the tail of a continuous distribution rather than finding a separate
+population of broken pixels.
+
+What pushed that tail across the line was **dust shadows and illumination
+structure**. A pixel returning half the light of its neighbours is working
+perfectly; it is in a shadow. The threshold is now 0.2, and all three runs
+report zero, which is the truth about this sensor.
+
+Why the geometry still matters, for when a defect *is* real: a scattered dead
+pixel is trivially repaired by interpolating from its neighbours, which are all
+good. A 200-pixel connected region has interior pixels with **no** good
+neighbours, so interpolation invents data there rather than recovering it. Mask
+those, do not repair them.
 
 ### A quiet finding you should not miss
 
@@ -741,40 +754,63 @@ to find. But it does mean the reported 0.496% is a *corrected* number on a small
 quantity, so treat it as "under about 0.6%" rather than as three significant
 figures.
 
-### Linearity — the one number that got worse
+### Linearity — investigated, and it is not where it looked
 
-Everything else improved. Linearity went from −5.69% to **−8.01%**, and it is
-worth understanding why, because the headline is misleading in an instructive
-way.
+Everything else improved; linearity went from −5.69% to **−8.01%**. Investigating
+it changed the interpretation completely, and the first version of this section
+had it backwards.
 
-The residuals against a straight line, across the assessed 5–95% range:
+**Exposure quantization is not the cause.** Requested equals accepted to 0.000%
+across all 24 rungs, so the camera is honouring the sweep exactly.
+
+**The faint end is the linear part.** Local slope between consecutive rungs:
 
 ```
-  6% of saturation   -8.01%   <- the entire headline
- 12%                 -3.07%
- 17%                 -1.21%
- 23%                 -0.32%
- 29% .. 95%          within +0.83% / -0.42%
+  6% of saturation   0.306122 DN/µs    +0.00%   (reference)
+ 12%                 0.308088          +0.64%
+ 23%                 0.307452          +0.43%
+ 35%                 0.307481          +0.44%   <- flat to here
+ 46%                 0.303524          -0.85%
+ 57%                 0.298839          -2.38%
+ 68%                 0.293705          -4.06%
+ 91%                 0.289493          -5.43%
 ```
 
-**The −8.01% is a single point: the faintest rung in the assessed range**, at
-237 DN. From 23% of saturation upward your response is linear to better than
-±0.9%, which is good. The report quotes the worst residual, and at the faint end
-a small *absolute* offset becomes a large *relative* one — 19 DN of offset on a
-237 DN signal is 8%.
+Flat to ±0.8% from 6% to 35% of saturation, then falling steadily. Fit a line to
+the faint points alone and the intercept is **−0.31 DN** — through the origin,
+which is exactly what a well-behaved sensor does.
 
-**Why it appeared now.** Your lamp is much dimmer than before, so saturation
-moved from 434 µs to 13 000 µs and the sweep spans **374× in exposure instead of
-12.5×**. The earlier runs never sampled 6% of saturation with meaningful signal;
-this one does. The faint-end behaviour was always there and is only now being
-probed.
+**The compression is at the bright end**, and it is smooth:
 
-**What to do with it.** Do not read −8.01% as "my camera is 8% non-linear". Read
-it as: *below about 15% of full scale, there is a small offset-like error that
-matters at the percent level*. For photometry, either work above that level, or
-characterize the offset and correct for it. The decomposition tells you which —
-which is the whole design of the report, and this is a good example of the
-headline being the least useful number on the row.
+```
+residual to a straight line   6.33%
+residual to a quadratic       0.45%
+```
+
+Your response is a curve, not a line with an anomaly. That is soft-knee
+compression as the well fills — ordinary sensor behaviour, and the reason the
+variance turnover that locates full well sits where the response is already
+4–5% compressed.
+
+**So why does the report say −8.01% at the faint end?** Because it fits a single
+straight line across a curved response. The line is pulled by the bright points,
+so it over-predicts at the faint end, and the largest *relative* residual lands
+on the smallest signal — 19 DN of misfit on a 237 DN reading is 8%. The number
+is real arithmetic about a badly chosen model, not a defect at 6% of saturation.
+
+**What to do with it:**
+
+- **Below ~35% of full scale you are linear to ±0.8%.** That is excellent, and
+  it is where the earlier version of this section wrongly told you to be
+  careful.
+- **Above ~50%, expect progressive compression** reaching about 5% near
+  saturation.
+- **A single quadratic correction takes the whole range to 0.45%.** That is a
+  real, cheap calibration if you need the top of the range.
+
+The general lesson is the one the whole report is built on: a headline that
+quotes the worst deviation from an assumed model tells you about the model as
+much as the camera. The decomposition is where the physics is.
 
 ## Session 7 — What to do next
 
@@ -808,10 +844,11 @@ and cannot be guessed from anything you have measured:
    Budget ~2.5 h, dominated by the 90-minute warm-up. Your bench is now stable
    enough to be worth that time, which it was not this morning.
 
-**4. Confirm the dead-pixel count.** It went 1468 → 1054 → 0 as the optical path
-changed, so the cluster was never dead silicon. But zero deserves one
-confirming run before it goes in a spec sheet, since this run's field was dimmer
-and flatter than the ones that found the blob.
+**4. Nothing to do — the dead pixels are settled.** They were never dead. The
+threshold was 0.5× median, which calls a pixel in a dust shadow broken; the
+pixels flagged on the first run measure 99.8% of median on the third, and
+nothing in any run responds below 29.7%. The threshold is now 0.2 and all three
+runs re-derive to zero. **Your sensor has no dead pixels.**
 
 **5. Then the green and blue LEDs.** This is now genuinely worth doing, and it
 was not this morning. PRNU is wavelength-dependent because absorption depth in
