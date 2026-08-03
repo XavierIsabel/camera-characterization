@@ -476,3 +476,33 @@ class TestAimView:
         # Judged against the wrong ceiling it looks perfect -- the bug.
         wrong = aim.analyze_frame(eight_bit, 4095, 0.0)
         assert wrong["ready"], "this is the failure mode the guard exists for"
+
+
+class TestPrimer:
+    """The physics explanation must travel with the report, not live in a chat."""
+
+    def test_written_beside_the_report(self, full_run):
+        results = CharacterizationRun.load_results(full_run.directory)
+        report = write_report(results)
+        primer = report.parent / "primer.html"
+        assert primer.exists()
+        assert primer.stat().st_size > 15_000
+
+    def test_report_links_to_it(self, full_run):
+        results = CharacterizationRun.load_results(full_run.directory)
+        assert 'href="primer.html"' in render(results)
+
+    def test_primer_is_self_contained(self):
+        from camchar.report.primer import render_primer
+
+        page = render_primer()
+        for pattern in ("http://", "https://", "//cdn", "<script", "@import"):
+            assert pattern not in page, f"primer references {pattern}"
+
+    def test_covers_the_three_core_ideas(self):
+        from camchar.report.primer import render_primer
+
+        page = render_primer()
+        for idea in ("Poisson", "photon transfer", "variance equals mean",
+                     "shot noise", "PRNU", "DSNU", "1 &divide; PRNU"):
+            assert idea in page, f"primer omits {idea!r}"

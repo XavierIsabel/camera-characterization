@@ -22,6 +22,7 @@ import numpy as np
 
 from camchar.report import plots
 from camchar.report.explanations import EXPLANATIONS, GROUPS, explanation_for
+from camchar.report.primer import write_primer
 from camchar.report.styles import PAGE_CSS, PAGE_JS
 
 
@@ -609,6 +610,13 @@ def render(results: dict[str, Any]) -> str:
       the terms that produced it so you can see which one is in your way; nothing
       here recommends a change.
     </p>
+    <p class="hero-note">
+      New to this? <a href="primer.html"><strong>Why these measurements
+      work</strong></a> explains the physics underneath every number here &mdash;
+      how a camera can be calibrated in electrons with no calibrated lamp, the
+      five noise sources and how each one grows, and why averaging has a floor.
+      It sits in this directory and needs no network.
+    </p>
   </section>
 
   {_warnings(manifest)}
@@ -665,4 +673,7 @@ def write_report(results: dict[str, Any], path: Path | str | None = None) -> Pat
     """Render and write ``report.html`` into the run directory."""
     target = Path(path) if path else Path(results["directory"]) / "report.html"
     target.write_text(render(results), encoding="utf-8")
+    # The primer travels with the report. A report that outlives the person who
+    # ran it is only useful if the reasoning goes with it.
+    write_primer(target.parent)
     return target
