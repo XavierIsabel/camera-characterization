@@ -75,6 +75,10 @@ CLIPPING_LIMIT = 0.001
 #: milliseconds a frame can outlast the stream's own timeout, and the view then
 #: reports an acquisition failure it created itself by chasing a dark field.
 MAX_VIEW_EXPOSURE_US = 200_000
+#: Minimum seconds between stream rebuilds after failures. Rebuilding re-reads
+#: control registers, so frequent recovery attempts press harder on a struggling
+#: control channel than the failures themselves do.
+RECOVERY_INTERVAL_S = 30.0
 
 
 @dataclass
@@ -289,6 +293,7 @@ def _grab_loop(camera: Any, state: AimState, dn_max: int, black_level: float) ->
     at most every second and a half is plenty for a view that refreshes at 0.7 s.
     """
     last_exposure_write = 0.0
+    last_recovery = 0.0
     consecutive_failures = 0
     streamer = _Streamer(camera)
 
@@ -340,11 +345,13 @@ def _grab_loop(camera: Any, state: AimState, dn_max: int, black_level: float) ->
             time.sleep(min(0.5 * consecutive_failures, 5.0))
             # A few failures in a row means the stream itself is gone, not that
             # one buffer was late. Rebuild it rather than retrying into a hole.
-            if consecutive_failures % 5 == 0:
+            # Rebuild rarely. Every rebuild re-reads control registers, so a
+            # control channel that is already timing out gets hit harder by the
+            # recovery than by the failure -- rebuilding every few failures kept
+            # the link pinned down instead of letting it settle.
+            if started - last_recovery > RECOVERY_INTERVAL_S:
+                last_recovery = started
                 try:
-                    # Drop the exposure back to something a stream can deliver
-                    # before rebuilding. Rebuilding at a too-long exposure just
-                    # produces the same timeout on the next frame.
                     streamer.reset_exposure()
                     streamer.recover()
                 except Exception:

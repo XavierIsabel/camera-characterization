@@ -215,6 +215,76 @@ def aim(
 
 
 @app.command()
+def field(
+    driver: str = typer.Option("basler", help="qsensors driver name, or 'synthetic'."),
+    serial: str | None = typer.Option(None, help="Pin to a specific camera serial."),
+) -> None:
+    """Measure the illumination field once, then let go of the camera.
+
+    A one-shot alternative to `camchar aim`. The live view holds a stream open
+    for as long as you leave it running, and on a fragile USB3Vision control
+    channel that eventually times out. This opens the camera, takes a few
+    frames, prints the numbers and closes -- so it cannot wedge anything. Run it
+    after each adjustment.
+    """
+    import numpy as np
+
+    from camchar import aim as aim_view
+    from camchar.pipeline import _select_deepest_format, ensure_black_level_headroom
+
+    with ExitStack() as stack:
+        camera, lamp_control = _open_camera(stack, driver, serial, "none")
+        fmt = _select_deepest_format(camera, RunConfig())
+        level = ensure_black_level_headroom(camera, lamp_control)
+        black = float(camera.get_black_level())
+        try:
+            dn_max = (1 << int(camera.get_bit_depth())) - 1
+            low, _high = camera.get_exposure_limits()
+
+            # Find an exposure that does not clip, walking down from a short
+            # start. Clipping would flatter the uniformity reading.
+            exposure = min(max(low, 5_000), aim_view.MAX_VIEW_EXPOSURE_US)
+            stats = {}
+            for _ in range(12):
+                camera.set_exposure_us(int(exposure))
+                camera.get_frame()
+                frame = np.stack([np.asarray(camera.get_frame()) for _ in range(3)])
+                mean_frame = frame.mean(axis=0)
+                stats = aim_view.analyze_frame(
+                    mean_frame, aim_view.frame_dn_max(frame, dn_max), black
+                )
+                if not stats.get("lit"):
+                    exposure = min(exposure * 3, aim_view.MAX_VIEW_EXPOSURE_US)
+                    continue
+                if stats["saturated_pct"] > 0.1:
+                    exposure = max(int(exposure * 0.4), low)
+                    continue
+                if stats["peak_dn"] < 0.25 * dn_max:
+                    exposure = min(int(exposure * 2.5), aim_view.MAX_VIEW_EXPOSURE_US)
+                    continue
+                break
+        finally:
+            if level:
+                camera.set_black_level(level["previous"])
+            if fmt:
+                camera.set_pixel_format(fmt["previous"])
+
+    if not stats.get("lit"):
+        typer.echo("no light reaching the sensor")
+        raise typer.Exit(1)
+
+    ready = stats["ready"]
+    typer.echo(f"  uniformity   {stats['uniformity_pct']:6.2f} %   (target <= 3)")
+    typer.echo(f"  flat area    {stats['flat_area_pct']:6.1f} %   (of frame within tolerance)")
+    typer.echo(f"  aim offset   x {stats['peak_offset_x']:+.2f}  y {stats['peak_offset_y']:+.2f}")
+    typer.echo(f"  saturated    {stats['saturated_pct']:6.2f} %")
+    typer.echo(f"  exposure     {exposure / 1000:6.2f} ms")
+    typer.echo("")
+    typer.echo("READY - the sweep will accept this field" if ready
+               else "not ready yet - keep widening the flat region")
+
+
+@app.command()
 def report(
     directory: Path = typer.Argument(..., help="A run directory containing metrics.json."),
 ) -> None:
