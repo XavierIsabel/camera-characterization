@@ -122,17 +122,24 @@ class FileLamp:
     def _request(self, state: str) -> None:
         import time
 
-        self.request_path.write_text(state, encoding="utf-8")
+        # Every request carries a fresh serial number, and the acknowledgement
+        # must quote it back. Without this, an acknowledgement written for an
+        # earlier request silently satisfies a later one -- which is exactly how
+        # a whole photon-transfer sweep once ran with the source still covered,
+        # producing 24 rungs of zero signal that looked like a valid dataset.
+        self._serial = getattr(self, "_serial", 0) + 1
+        token = f"{state} {self._serial}"
+        self.request_path.write_text(token, encoding="utf-8")
         deadline = time.monotonic() + self.timeout_s
         while time.monotonic() < deadline:
             try:
-                if self.ack_path.read_text(encoding="utf-8").strip() == state:
+                if self.ack_path.read_text(encoding="utf-8").strip() == token:
                     return
             except OSError:
                 pass
             time.sleep(self.poll_s)
         raise TimeoutError(
-            f"no confirmation that the source is {state!r} after "
+            f"no confirmation of request {token!r} after "
             f"{self.timeout_s:.0f}s; refusing to continue, because acquiring "
             "dark frames under a lit source produces plausible and wrong results"
         )
