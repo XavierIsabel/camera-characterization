@@ -18,6 +18,7 @@ Implementations:
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any, Protocol
 
 
@@ -79,6 +80,62 @@ class CallableLamp:
 
     def off(self) -> None:
         self._off()
+
+
+class FileLamp:
+    """Hand the cover/uncover step off through the filesystem.
+
+    Written for the case where whoever is driving the run cannot reach the
+    operator's keyboard -- an agent orchestrating the acquisition, a remote
+    session, a scripted bench. The lamp writes what it needs into a request
+    file and blocks until an acknowledgement file agrees, so the run pauses
+    exactly where a prompt would have, without owning a terminal.
+
+    It never proceeds on a timeout. Continuing without confirmation would
+    acquire "dark" frames under a lit source, which is the one failure this
+    whole block exists to avoid, and it would look entirely plausible.
+    """
+
+    def __init__(
+        self,
+        request_path: Path | str,
+        ack_path: Path | str,
+        timeout_s: float = 1800.0,
+        poll_s: float = 1.0,
+    ) -> None:
+        self.request_path = Path(request_path)
+        self.ack_path = Path(ack_path)
+        self.timeout_s = timeout_s
+        self.poll_s = poll_s
+        self.request_path.parent.mkdir(parents=True, exist_ok=True)
+
+    @property
+    def can_switch(self) -> bool:
+        return True
+
+    def on(self) -> None:
+        self._request("on")
+
+    def off(self) -> None:
+        self._request("off")
+
+    def _request(self, state: str) -> None:
+        import time
+
+        self.request_path.write_text(state, encoding="utf-8")
+        deadline = time.monotonic() + self.timeout_s
+        while time.monotonic() < deadline:
+            try:
+                if self.ack_path.read_text(encoding="utf-8").strip() == state:
+                    return
+            except OSError:
+                pass
+            time.sleep(self.poll_s)
+        raise TimeoutError(
+            f"no confirmation that the source is {state!r} after "
+            f"{self.timeout_s:.0f}s; refusing to continue, because acquiring "
+            "dark frames under a lit source produces plausible and wrong results"
+        )
 
 
 class SyntheticLamp:

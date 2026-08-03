@@ -8,7 +8,7 @@ from pathlib import Path
 
 import typer
 
-from camchar.acquire.lamp import NullLamp, PromptLamp, SyntheticLamp
+from camchar.acquire.lamp import FileLamp, NullLamp, PromptLamp, SyntheticLamp
 from camchar.core.run import BenchConfig, CharacterizationRun, RunConfig
 from camchar.report.render import write_report
 
@@ -378,7 +378,13 @@ def _open_camera(stack: ExitStack, driver: str, serial: str | None, lamp: str):
     camera = stack.enter_context(
         open_sensor(driver=driver, sensor_type="camera", serial=serial)
     )
-    control = PromptLamp() if lamp == "prompt" else NullLamp()
+    if lamp.startswith("file:"):
+        base = Path(lamp.split(":", 1)[1])
+        control = FileLamp(base.with_suffix(".request"), base.with_suffix(".ack"))
+    elif lamp == "prompt":
+        control = PromptLamp()
+    else:
+        control = NullLamp()
     return camera, control
 
 

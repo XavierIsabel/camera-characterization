@@ -54,11 +54,16 @@ BAND_COLORS = (
 )
 #: Aim to keep the brightest part here, so the view neither clips nor crawls.
 TARGET_PEAK_FRACTION = 0.60
-#: Seconds between grabs. The page refreshes at 0.7 s, so grabbing faster buys
-#: nothing and costs a great deal: on aravis each get_frame() starts and stops
-#: an acquisition, and running that flat out saturates the USB3Vision control
-#: channel until it answers with read_memory timeouts.
-GRAB_INTERVAL_S = 0.35
+#: Rate the stream is armed at. Deliberately below the grab rate so the ring
+#: buffer stays drained; the view's latency is then one frame, not a queue.
+STREAM_FPS = 6.0
+#: Seconds between grabs. This must be *shorter* than the stream's frame
+#: interval, not longer. Consuming slower than the camera produces lets the
+#: driver's ring buffer back up, and every frame read is then several frames
+#: old -- which is exactly how a live view acquires seconds of lag while
+#: appearing to run fine. Consuming faster keeps the buffer empty and the
+#: newest frame is always the one returned.
+GRAB_INTERVAL_S = 0.10
 #: Minimum seconds between exposure writes. Every write calls the driver's
 #: stop-if-acquiring path, so frequent writes fight the acquisition itself.
 EXPOSURE_SETTLE_S = 1.5
@@ -226,7 +231,7 @@ class _Streamer:
             wanted = None
         for attempt in ({"pixel_format": wanted} if wanted else {}, {}):
             try:
-                starter(target_fps=10.0, **attempt)
+                starter(target_fps=STREAM_FPS, **attempt)
                 self.streaming = True
                 return
             except Exception:
@@ -601,7 +606,7 @@ async function tick(){
      +'letter-spacing:0">'+sub+'</div></div>').join('');
   }
  }catch(e){}
- setTimeout(tick,700);
+ setTimeout(tick,350);
 }
 tick();
 </script></body></html>"""
