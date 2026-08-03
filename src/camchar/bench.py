@@ -31,6 +31,7 @@ from typing import Any
 import numpy as np
 
 from camchar.acquire.lamp import Lamp
+from camchar.metrics.common import field_uniformity
 from camchar.metrics.gain import central_region
 
 #: Exposure below which the lamp is too bright to sweep comfortably.
@@ -59,6 +60,7 @@ def preflight(camera: Any, lamp: Lamp, stability_seconds: float = 20.0) -> list[
     dark = _grab(camera, 4)
     dark_level = float(np.mean(dark))
     checks.append(_check_darkness(dark, dn_max))
+    checks.append(check_darkness_over_exposure(camera))
 
     lamp.on()
     saturation_us, plateau = _find_saturation(camera, dn_max, low, high)
@@ -75,7 +77,7 @@ def preflight(camera: Any, lamp: Lamp, stability_seconds: float = 20.0) -> list[
     camera.set_exposure_us(max(int(saturation_us * 0.25), low))
     _grab(camera, 2)
     lit = _grab(camera, 4)
-    checks.append(_check_uniformity(lit, dn_max))
+    checks.append(_check_uniformity(lit, dn_max, dark_level))
     checks.append(_check_stability(camera, stability_seconds))
     return checks
 
@@ -121,6 +123,84 @@ def _find_saturation(
             return None, previous
         exposure = min(int(exposure * 2), high)
     return None, previous
+
+
+#: Slope above which a covered bench is leaking rather than dark. A real
+#: uncooled sensor near room temperature runs a few e-/s, which at a typical
+#: gain is well under 1 DN/s; anything above this is stray light.
+LEAK_LIMIT_DN_PER_S = 0.12
+
+#: Exposures the leak test walks, in microseconds. The top of the range must
+#: reach the longest exposure the dark blocks actually use, or the test cannot
+#: see what they will see.
+LEAK_TEST_EXPOSURES_US = (1_000, 100_000, 500_000, 1_000_000, 2_000_000)
+
+
+def check_darkness_over_exposure(camera: Any) -> Check:
+    """Is the bench dark *at the exposures the dark blocks actually use*?
+
+    :func:`_check_darkness` looks for stray-light structure in a single frame
+    at whatever exposure the camera happens to be at. That misses the failure
+    that matters, because a leak is a *flux*: it accumulates with exposure
+    time, so it is invisible when short and dominant when long.
+
+    On the bench this cost a run. A leak of 47 DN/s is 0.01 DN at 200 us --
+    far below the 0.8 DN read noise, and undetectable -- but 95 DN over the
+    2 s dark ramp. Dark current is fitted from exactly that ramp, so the leak
+    landed in it directly: the run reported 409 e-/s at 39.8 C against 7.0
+    e-/s at 52 C from a previous run. Dark current *falls* as a sensor cools,
+    so the figure was impossible, and nothing in the pipeline noticed.
+
+    A leak and real dark current are mathematically identical -- both are a
+    constant rate accumulating over exposure -- so no estimator can separate
+    them after the fact. The only defence is making the leak small and
+    checking that it is.
+    """
+    original = camera.get_exposure_us()
+    low, high = camera.get_exposure_limits()
+    try:
+        exposures, levels = [], []
+        for target in LEAK_TEST_EXPOSURES_US:
+            if target > high:
+                continue
+            camera.set_exposure_us(max(int(target), low))
+            accepted = float(camera.get_exposure_us())
+            camera.get_frame()  # discard: first frame after a change is stale
+            frames = np.stack(
+                [np.asarray(camera.get_frame(), dtype=np.float64) for _ in range(2)]
+            )
+            exposures.append(accepted / 1e6)
+            levels.append(float(frames.mean()))
+    finally:
+        camera.set_exposure_us(int(original))
+
+    if len(exposures) < 2:
+        return Check(
+            "darkness over exposure",
+            True,
+            "camera's exposure range is too narrow to run the leak test",
+        )
+
+    slope, _ = np.polyfit(exposures, levels, 1)
+    slope = float(slope)
+    if slope > LEAK_LIMIT_DN_PER_S:
+        longest = max(exposures)
+        return Check(
+            "darkness over exposure",
+            False,
+            f"with the source covered the level still rises {slope:.2f} DN/s "
+            f"with exposure, reaching {slope * longest:.0f} DN at {longest:.1f} s",
+            "Light is leaking in. It accumulates with exposure exactly as dark "
+            "current does, so it cannot be separated afterwards and will be "
+            "reported as dark current. Block the source upstream of the "
+            "diffuser rather than switching it off, put a cover over the "
+            "camera, and darken the room.",
+        )
+    return Check(
+        "darkness over exposure",
+        True,
+        f"level rises only {slope:.3f} DN/s with exposure; no measurable leak",
+    )
 
 
 def _check_darkness(dark: np.ndarray, dn_max: int) -> Check:
@@ -207,7 +287,9 @@ def _check_saturation(
     )
 
 
-def _check_uniformity(frames: np.ndarray, dn_max: int) -> Check:
+def _check_uniformity(
+    frames: np.ndarray, dn_max: int, dark_level: float = 0.0
+) -> Check:
     mean_frame = np.mean(frames.astype(np.float64), axis=0)
     if float((mean_frame >= 0.99 * dn_max).mean()) > 0.02:
         return Check(
@@ -219,12 +301,19 @@ def _check_uniformity(frames: np.ndarray, dn_max: int) -> Check:
             "field reads as perfectly flat because every pixel is pinned to the "
             "same ceiling.",
         )
-    region = central_region(mean_frame, 0.5)
-    coarse = _coarse(region)
-    mean = float(np.mean(coarse))
-    if mean <= 0:
+    # Same estimator as the run's gate and the aim view. A pre-flight that
+    # judges uniformity differently from the measurement it is a pre-flight
+    # for can pass a bench the run then flags, or the reverse.
+    #
+    # `dark_level` is the pedestal measured moments earlier with the source
+    # covered. Subtracting it is not optional: peak-to-peak over a mean that
+    # still contains the pedestal reads flatter the fainter the frame.
+    spread = field_uniformity(
+        mean_frame[None, :, :],
+        np.full((1,) + mean_frame.shape, float(dark_level)),
+    )
+    if not np.isfinite(spread):
         return Check("uniformity", False, "no signal in the measured region", "")
-    spread = float(np.ptp(coarse) / mean)
     if spread > UNIFORMITY_LIMIT:
         return Check(
             "uniformity",

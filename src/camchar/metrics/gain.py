@@ -41,12 +41,17 @@ from camchar.core.uncertainty import (
     is_identity,
 )
 from camchar.metrics.common import (
+    DEFAULT_ANALYSIS_FRACTION,
     as_float,
+    central_region,
+    field_uniformity,
     fit_line,
     pair_mean,
     pair_temporal_variance,
     stack_temporal_variance,
 )
+
+__all__ = ["DEFAULT_ANALYSIS_FRACTION", "central_region", "field_uniformity"]
 
 #: EMVA-style fit ceiling: below 70% of saturation the response is still
 #: linear enough that the slope means what we claim it means.
@@ -56,39 +61,15 @@ FIT_CEILING = 0.70
 LINEARITY_RANGE = (0.05, 0.95)
 
 
-#: Fraction of each image dimension used for photon-transfer statistics.
-#: See :func:`central_region` for why this is not 1.0.
-DEFAULT_ANALYSIS_FRACTION = 0.5
+#: ``DEFAULT_ANALYSIS_FRACTION`` is imported from metrics.common above, beside
+#: :func:`central_region` which documents why it is not 1.0.
 #: Illumination non-uniformity above which full well is reported as biased low.
 UNIFORMITY_LIMIT = 0.03
 
 
-def central_region(frames: NDArray, fraction: float = DEFAULT_ANALYSIS_FRACTION) -> NDArray:
-    """Crop to the central ``fraction`` of each image dimension.
-
-    Photon-transfer statistics need *uniform* illumination, and this is the
-    cheapest way to get it. The reason is saturation: full well is located by
-    the turnover of the temporal variance, and with a lamp that falls off toward
-    the edges the central pixels clip while the corners are still responding.
-    The spatially-averaged variance then peaks before the mean plateaus, and
-    full well reads low -- by about 18% for a 12% falloff, which is a realistic
-    diffuser.
-
-    EMVA 1288 handles this by requiring the illumination to be uniform within
-    3% over the measured area. Rather than requiring a better diffuser, the
-    measurement is simply taken where the diffuser is already good enough: the
-    central half in each dimension cuts a quadratic 12% falloff to about 3%.
-
-    Only the photon-transfer statistics are cropped. DSNU, PRNU and the defect
-    maps still use every pixel, because those are per-pixel quantities and
-    illumination structure is separated from them a different way.
-    """
-    if fraction >= 1.0:
-        return frames
-    rows, cols = frames.shape[-2], frames.shape[-1]
-    row_margin = int(rows * (1.0 - fraction) / 2)
-    col_margin = int(cols * (1.0 - fraction) / 2)
-    return frames[..., row_margin : rows - row_margin, col_margin : cols - col_margin]
+# central_region moved to metrics.common so the uniformity estimator can
+# live beside it without a circular import. Re-exported here: bench.py and
+# aim.py import it from this module.
 
 
 @dataclass(frozen=True)
@@ -159,24 +140,51 @@ class PTCDataset:
     def illumination_uniformity(self) -> float:
         """Peak-to-peak illumination variation over the analysis region.
 
-        Measured on the brightest unsaturated rung, after a heavy box blur so
-        that pixel-to-pixel PRNU does not masquerade as lamp structure. Returned
-        as a fraction of the mean; EMVA 1288 wants this below 0.03.
+        Measured on the brightest unsaturated rung, dark-subtracted, after a
+        heavy box blur so that pixel-to-pixel PRNU does not masquerade as lamp
+        structure. Returned as a fraction of the mean signal; EMVA 1288 wants
+        this below 0.03.
+
+        The dark subtraction matters: see ``common.field_uniformity``. Without
+        it the pedestal inflates the denominator and the same field reads
+        flatter at shorter exposures.
         """
+        # Reject saturated rungs by the variance turnover, not by an absolute
+        # variance floor.
+        #
+        # The previous guard was `var_lit > 1.0`. That does not work, for two
+        # compounding reasons. At saturation the temporal variance collapses
+        # but does not vanish -- on a synthetic sweep it lands near 3.5 DN^2,
+        # comfortably over the threshold. And the sensor saturates at *full
+        # well*, which can sit well below the ADC ceiling (3866 DN against a
+        # 4095 ceiling here), so testing pixels against ``dn_max`` misses it
+        # too.
+        #
+        # The brightest "unsaturated" rung was therefore a fully clipped one,
+        # and a clipped frame is flat by construction: the measured uniformity
+        # came back 0.07% for a field that genuinely varied by 5%. A uniformity
+        # check that reports flat *because* the field is clipping is worse than
+        # no check at all.
+        #
+        # The turnover of the variance is what locates full well everywhere
+        # else in this module, so use the same signal here: a rung whose
+        # variance has fallen far below the sweep's peak is past the knee.
+        # Dim rungs fail this too, which is harmless -- we want the brightest
+        # surviving rung, and it is never the dim end.
+        variances = [p.stats(self.analysis_fraction)[2] for p in self.points]
+        peak_variance = max(variances) if variances else 0.0
+        floor = 0.5 * peak_variance
+
         best, best_signal = None, -1.0
-        for point in self.points:
-            mean_lit, mean_dark, var_lit, _ = point.stats(self.analysis_fraction)
+        for point, var_lit in zip(self.points, variances, strict=True):
+            mean_lit, mean_dark, _, _ = point.stats(self.analysis_fraction)
             signal = mean_lit - mean_dark
-            # Skip saturated rungs, where the variance has collapsed.
-            if signal > best_signal and var_lit > 1.0:
+            if signal > best_signal and var_lit >= floor:
                 best, best_signal = point, signal
         if best is None or best_signal <= 0:
             return float("nan")
 
-        region = central_region(best.lit, self.analysis_fraction)
-        image = np.mean(region.astype(np.float64), axis=0)
-        blurred = _box_blur(image, size=max(image.shape[0] // 16, 3))
-        return float((np.max(blurred) - np.min(blurred)) / max(np.mean(blurred), 1e-9))
+        return field_uniformity(best.lit, best.dark, self.analysis_fraction)
 
     @property
     def dn_max(self) -> int:
@@ -338,17 +346,6 @@ def build_curve(dataset: PTCDataset, indices: NDArray | None = None) -> PTCCurve
     )
 
 
-def _box_blur(image: NDArray, size: int) -> NDArray:
-    """Separable moving average, so PRNU does not read as lamp structure."""
-    size = max(int(size) | 1, 3)
-    padded = np.pad(image, size // 2, mode="edge")
-    kernel = np.ones(size) / size
-    smoothed = np.apply_along_axis(
-        lambda row: np.convolve(row, kernel, mode="valid"), 1, padded
-    )
-    return np.apply_along_axis(
-        lambda col: np.convolve(col, kernel, mode="valid"), 0, smoothed
-    )
 
 
 def _derive_all(curve: PTCCurve, read_noise_dn: float) -> dict[str, float]:

@@ -64,6 +64,73 @@ def default_blocks(
     return blocks
 
 
+def replay(
+    directory: Path | str,
+    pixel_pitch_um: float | None = None,
+    edge_frame: Path | str | None = None,
+    note: str = "",
+) -> CharacterizationRun:
+    """Re-derive a stored run's metrics from its raw frames.
+
+    The reason to keep every raw frame is to be able to answer a question the
+    run did not ask, and the commonest such question is "what would this say
+    with the estimator fixed?". Three estimators were corrected on 2026-08-03
+    -- illumination uniformity, the saturation guard, and the bench darkness
+    check -- and the two runs already on disk had been derived by the broken
+    ones. Their frames were never in doubt.
+
+    This works because every block splits ``acquire``, which touches the
+    camera, from ``analyze``, which touches only stored frames, and because
+    every metric is emitted from ``analyze``. Replay re-runs the second half.
+    It deliberately takes no camera: a replay able to touch the bench could
+    change the thing it is re-deriving.
+
+    Blocks that were skipped during acquisition stay skipped -- there are no
+    frames for them, and inventing a reason to run them now would produce a
+    metric with no measurement behind it.
+    """
+    run = CharacterizationRun.reopen(Path(directory))
+
+    acquired = set(run.blocks_run)
+    candidates = default_blocks(
+        NullLamp(), run.config, pixel_pitch_um, edge_frame
+    )
+    replayed: list[str] = []
+    for block in candidates:
+        if block.name not in acquired:
+            continue
+        try:
+            block.analyze(run)
+            replayed.append(block.name)
+        except Exception as exc:
+            run.log(
+                "replay could not re-derive a block",
+                block=block.name,
+                reason=f"{type(exc).__name__}: {exc}",
+            )
+
+    # Blocks that were acquired but whose analysis no longer runs would
+    # otherwise vanish from blocks_run without explanation.
+    for name in acquired:
+        if name not in replayed:
+            run.blocks_skipped.setdefault(
+                name, "acquired, but could not be re-derived on replay"
+            )
+    run.blocks_run = [name for name in run.blocks_run if name in replayed]
+
+    build_derived_views(run)
+    run.record_replay(note)
+    run.save()
+
+    # Re-render immediately. Leaving the old report beside the new metrics is
+    # the failure mode this whole function exists to correct, one directory
+    # further along: an artifact that looks current and is not.
+    from camchar.report.render import write_report
+
+    write_report(CharacterizationRun.load_results(run.directory))
+    return run
+
+
 def characterize(
     camera: Any,
     bench: BenchConfig | None = None,
@@ -80,7 +147,12 @@ def characterize(
     lamp = lamp or NullLamp()
 
     restore = _select_deepest_format(camera, config)
-    black_level = ensure_black_level_headroom(camera, lamp)
+    # Do not relight after measuring the pedestal: block B is next and wants
+    # the source covered anyway. Every lamp request is someone walking to the
+    # bench and moving a cover, and handling is what knocks a carefully aimed
+    # field out of alignment. Relighting here cost two of the run's six
+    # interventions -- an `on` nobody needed, and the `off` that undid it.
+    black_level = ensure_black_level_headroom(camera, lamp, restore_lamp=False)
     capabilities = capability.probe(camera)
     run = CharacterizationRun(Path(root), capabilities, bench, config)
     if restore:
@@ -149,7 +221,7 @@ def _select_deepest_format(camera: Any, config: RunConfig) -> dict[str, Any] | N
 
 
 def ensure_black_level_headroom(
-    camera: Any, lamp: Lamp, target_sigmas: float = 8.0
+    camera: Any, lamp: Lamp, target_sigmas: float = 8.0, restore_lamp: bool = True
 ) -> dict[str, Any] | None:
     """Raise the black level until the dark noise distribution is not clipped.
 
@@ -185,7 +257,8 @@ def ensure_black_level_headroom(
             mean, sigma = float(values.mean()), float(values.std())
             at_floor = float((frames == 0).mean())
             if at_floor < 1e-5 and (sigma <= 0 or mean / sigma >= target_sigmas):
-                lamp.on()
+                if restore_lamp:
+                    lamp.on()
                 if level == original:
                     return None
                 return {
@@ -195,7 +268,8 @@ def ensure_black_level_headroom(
                     "headroom_sigmas": round(mean / sigma, 1) if sigma > 0 else None,
                 }
         setter(original)
-        lamp.on()
+        if restore_lamp:
+            lamp.on()
         return None
     except Exception:
         return None

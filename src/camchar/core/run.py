@@ -238,8 +238,28 @@ class CharacterizationRun:
             "blocks_run": self.blocks_run,
             "blocks_skipped": self.blocks_skipped,
             "events": self.events,
+            # Every re-derivation of these numbers from the stored frames, with
+            # the code version that produced it. Without this a replayed report
+            # looks identical to the acquired one while containing different
+            # numbers, which is a provenance hole rather than a convenience.
+            "replays": getattr(self, "replays", []),
             "elapsed_s": round(time.monotonic() - self._start, 1),
         }
+
+    def record_replay(self, note: str = "") -> None:
+        """Note that these results were re-derived, not freshly acquired."""
+        from camchar import __version__
+
+        if not hasattr(self, "replays"):
+            self.replays = []
+        self.replays.append(
+            {
+                "at": datetime.now(UTC).isoformat(timespec="seconds"),
+                "camchar_version": __version__,
+                "git_commit": _git_commit(),
+                "note": note,
+            }
+        )
 
     def save(self) -> Path:
         self.provenance.finished_utc = datetime.now(UTC).isoformat(
@@ -259,6 +279,63 @@ class CharacterizationRun:
             json.dumps(_jsonable(self.figures), indent=2), encoding="utf-8"
         )
         return self.directory
+
+    @classmethod
+    def reopen(cls, directory: Path) -> CharacterizationRun:
+        """Bind to a run already on disk, for re-deriving it from its frames.
+
+        Everything the analysis half needs is restored: the capabilities it
+        probed, the bench it ran on, the config it used, and the figures the
+        acquisition recorded (the photon-transfer block, for one, hands its
+        accepted exposures to its own analysis through them).
+
+        Metrics and gates are deliberately *not* restored. They are exactly
+        what is about to be recomputed, and carrying the old ones forward would
+        let a metric that a corrected estimator no longer emits survive as a
+        stale number with nothing marking it as such.
+
+        The run identity is preserved -- same ``run_id``, same ``started_utc``.
+        The acquisition happened when it happened; re-deriving it later does
+        not change that, and rewriting those fields would quietly destroy the
+        link between a report and the session that produced it.
+        """
+        directory = Path(directory)
+        manifest_path = directory / "manifest.json"
+        if not manifest_path.exists():
+            raise FileNotFoundError(f"{directory} has no manifest.json")
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+        raw = directory / "raw"
+        if not raw.exists() or not any(raw.rglob("*.npy")):
+            raise ValueError(
+                f"{directory} has no raw frames under raw/, so there is nothing "
+                "to re-derive. Runs acquired under a rights mode that forbids "
+                "retaining raw data cannot be replayed"
+            )
+
+        run = cls.__new__(cls)
+        run.config = RunConfig(**manifest.get("config", {}))
+        run.bench = BenchConfig(**manifest.get("bench", {}))
+        run.capabilities = Capabilities.from_dict(manifest.get("capabilities", {}))
+        run.provenance = Provenance(**manifest["provenance"])
+        run.run_id = run.provenance.run_id
+        run.directory = directory
+        run.raw_directory = raw
+
+        figures_path = directory / "figures.json"
+        run.figures = (
+            json.loads(figures_path.read_text(encoding="utf-8"))
+            if figures_path.exists()
+            else {}
+        )
+        run.metrics = {}
+        run.gates = []
+        run.events = list(manifest.get("events", []))
+        run.blocks_run = list(manifest.get("blocks_run", []))
+        run.blocks_skipped = dict(manifest.get("blocks_skipped", {}))
+        run.replays = list(manifest.get("replays", []))
+        run._start = time.monotonic()
+        return run
 
     @staticmethod
     def load_results(directory: Path) -> dict[str, Any]:

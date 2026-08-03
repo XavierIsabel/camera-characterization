@@ -21,6 +21,7 @@ of the full-well figure.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import numpy as np
@@ -30,6 +31,7 @@ from camchar.acquire.lamp import Lamp, NullLamp
 from camchar.core.run import CharacterizationRun
 from camchar.core.uncertainty import ErrorTerm, Estimate
 from camchar.metrics import digital, dsnu_prnu
+from camchar.metrics.common import field_uniformity
 from camchar.metrics.gain import (
     PTCDataset,
     PTCPoint,
@@ -166,12 +168,27 @@ class PhotonTransferBlock(Block):
                 "The source is far too bright to sweep; dim it or move it back"
             )
 
-        region = central_region(mean_frame, 0.5)
-        blurred = _box_blur_region(region)
-        peak, floor = float(np.max(blurred)), float(np.min(blurred))
-        if peak <= 0:
+        # Subtract the pedestal before taking a ratio. The black level is a
+        # constant carrying no lamp structure, so leaving it in inflates the
+        # denominator and leaves the numerator alone: the same physical field
+        # then reads flatter the fainter the frame. On the bench this gate
+        # reported 2.07% where the brightest rung reported 6.66% -- an apparent
+        # threefold drift over six minutes that was entirely the pedestal
+        # washing out. Dark-subtracted, that field was flat to 0.4 percentage
+        # points across the whole sweep.
+        #
+        # The pedestal is taken from the dark block, which has already run,
+        # rather than by covering the source again here. A fresh dark would be
+        # marginally better and would cost two more physical interventions per
+        # run; DSNU is a fraction of a DN against a signal of hundreds, so a
+        # scalar pedestal is entirely adequate for a *uniformity* ratio.
+        pedestal = self._measured_pedestal(camera, run)
+        spread = field_uniformity(
+            mean_frame[None, :, :],
+            np.full((1,) + mean_frame.shape, pedestal),
+        )
+        if not np.isfinite(spread):
             raise BlockAborted("no light reaching the sensor")
-        spread = (peak - floor) / float(np.mean(blurred))
 
         run.add_figure("field_uniformity_at_sweep_start_pct", 100.0 * spread)
         if spread > UNIFORMITY_ABORT:
@@ -183,6 +200,23 @@ class PhotonTransferBlock(Block):
                 "plausible-looking number that is not the system gain. Widen or "
                 "re-centre the illumination so it overfills the sensor, then re-run"
             )
+
+    @staticmethod
+    def _measured_pedestal(camera: Any, run: CharacterizationRun) -> float:
+        """The dark level to subtract before judging uniformity.
+
+        Preference order, best first: the dark block's own measurement, the
+        camera's reported black level, then zero. Zero is a last resort and
+        biases uniformity *low* -- the same direction as the bug this exists
+        to fix -- so it is worth knowing it is being used.
+        """
+        measured = run.metrics.get("dark_offset_dn")
+        if measured is not None and math.isfinite(float(measured.value)):
+            return float(measured.value)
+        try:
+            return float(camera.get_black_level())
+        except Exception:
+            return 0.0
 
     def _find_saturation_exposure(self, camera: Any, run: CharacterizationRun) -> int:
         """Shortest exposure at which the sensor stops responding.
@@ -491,15 +525,6 @@ class PhotonTransferBlock(Block):
             },
         )
 
-
-def _box_blur_region(image: np.ndarray, blocks: int = 12) -> np.ndarray:
-    """Block-average so pixel noise is not mistaken for illumination structure."""
-    rows, cols = image.shape
-    r, c = max(rows // blocks, 1), max(cols // blocks, 1)
-    trimmed = image[: r * blocks, : c * blocks]
-    if trimmed.size == 0:
-        return image
-    return trimmed.reshape(blocks, r, blocks, c).mean(axis=(1, 3))
 
 
 def _downsample(image: np.ndarray, target: int = 96) -> np.ndarray:

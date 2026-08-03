@@ -22,6 +22,115 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import NDArray
 
+#: Fraction of each image dimension used for photon-transfer statistics.
+DEFAULT_ANALYSIS_FRACTION = 0.5
+
+
+def central_region(
+    frames: NDArray, fraction: float = DEFAULT_ANALYSIS_FRACTION
+) -> NDArray:
+    """Crop to the central ``fraction`` of each image dimension.
+
+    Photon-transfer statistics need *uniform* illumination, and this is the
+    cheapest way to get it. The reason is saturation: full well is located by
+    the turnover of the temporal variance, and with a lamp that falls off toward
+    the edges the central pixels clip while the corners are still responding.
+    The spatially-averaged variance then peaks before the mean plateaus, and
+    full well reads low -- by about 18% for a 12% falloff, which is a realistic
+    diffuser.
+
+    EMVA 1288 handles this by requiring the illumination to be uniform within
+    3% over the measured area. Rather than requiring a better diffuser, the
+    measurement is simply taken where the diffuser is already good enough: the
+    central half in each dimension cuts a quadratic 12% falloff to about 3%.
+
+    Only the photon-transfer statistics are cropped. DSNU, PRNU and the defect
+    maps still use every pixel, because those are per-pixel quantities and
+    illumination structure is separated from them a different way.
+    """
+    if fraction >= 1.0:
+        return frames
+    rows, cols = frames.shape[-2], frames.shape[-1]
+    row_margin = int(rows * (1.0 - fraction) / 2)
+    col_margin = int(cols * (1.0 - fraction) / 2)
+    return frames[..., row_margin : rows - row_margin, col_margin : cols - col_margin]
+
+
+def box_blur(image: NDArray, size: int) -> NDArray[np.float64]:
+    """Separable moving average, so PRNU does not read as lamp structure.
+
+    ``uniform_filter`` with edge extension is the same operation as padding
+    and convolving, but runs the separable pass in C. That matters because the
+    aim view calls this on every displayed frame: the naive version cost 53 ms
+    on a 1200x1920 frame, which is most of a live-view frame budget.
+    """
+    from scipy.ndimage import uniform_filter
+
+    size = max(int(size) | 1, 3)
+    return uniform_filter(
+        np.asarray(image, dtype=np.float64), size=size, mode="nearest"
+    )
+
+
+def field_uniformity(
+    lit: NDArray,
+    dark: NDArray | None = None,
+    fraction: float = DEFAULT_ANALYSIS_FRACTION,
+    blur_divisor: int = 16,
+) -> float:
+    """Peak-to-peak illumination variation as a fraction of the mean *signal*.
+
+    **The dark frame is not optional.** Peak-to-peak divided by a mean that
+    still contains the black-level pedestal is not a property of the
+    illumination: the pedestal is a constant carrying no lamp structure, so it
+    inflates the denominator and leaves the numerator alone. The same physical
+    field then reads as more uniform the fainter the frame is.
+
+    That is not hypothetical. On a real bench a field measured raw at the
+    shortest exposure reported 2.07%, and the same field measured raw near
+    saturation reported 6.66% -- a threefold "drift" over six minutes that was
+    entirely the pedestal washing out. Dark-subtracted, the field was flat to
+    0.4 percentage points across the whole sweep.
+
+    Because every rung of a photon-transfer sweep already carries a matched
+    dark, subtracting is free. Callers with no dark available should pass a
+    zero array explicitly rather than relying on a default, so the omission is
+    visible at the call site.
+
+    Blur suppresses PRNU: a 2% pixel-to-pixel spread averaged over an N-pixel
+    window falls as 1/sqrt(N), so a window a sixteenth of the region wide
+    leaves it far below any real lamp structure.
+
+    **The range is taken between percentiles, not as a raw min-to-max.** A raw
+    peak-to-peak is an extreme-value statistic: it grows with the number of
+    samples even when the underlying field is unchanged, so the same bench
+    measures differently on a larger sensor, at a different crop, or under a
+    different blur. It is also dominated by whatever residual noise survives
+    the blur -- a flat field carrying 5% PRNU measured 6% "non-uniformity"
+    that way, which is entirely the tails of the smoothed PRNU.
+
+    The 1st-to-99th percentile range is insensitive to both. On a smooth lamp
+    profile it is within a few percent of the true peak-to-peak, because a
+    smooth gradient puts almost none of its range in the outer percentiles.
+    """
+    signal = stack_mean(as_float(central_region(lit, fraction)))
+    if dark is not None:
+        signal = signal - stack_mean(as_float(central_region(dark, fraction)))
+
+    # The window needs an absolute floor as well as a relative size. PRNU is a
+    # pixel-scale phenomenon and lamp structure is a field-scale one, so what
+    # separates them is how many pixels the window spans -- not what fraction
+    # of the frame it covers. A sixteenth of a 1200-row sensor is 37 px and
+    # suppresses PRNU 37-fold, but a sixteenth of a small sensor is 6 px and
+    # leaves enough through to read as lamp structure.
+    window = max(signal.shape[0] // blur_divisor, min(15, signal.shape[0]))
+    blurred = box_blur(signal, size=window)
+    mean = float(np.mean(blurred))
+    if mean <= 0:
+        return float("nan")
+    low, high = np.percentile(blurred, [1.0, 99.0])
+    return float((high - low) / mean)
+
 
 def as_float(frames: NDArray) -> NDArray[np.float64]:
     """Cast to float64. Guards against uint16 subtraction wrapping around."""

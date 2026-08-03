@@ -37,7 +37,8 @@ from typing import Any
 
 import numpy as np
 
-from camchar.metrics.gain import UNIFORMITY_LIMIT, central_region
+from camchar.metrics.common import field_uniformity
+from camchar.metrics.gain import UNIFORMITY_LIMIT
 
 #: Contour levels drawn on the profile, as fractions of the peak.
 LEVELS = (0.99, 0.97, 0.95, 0.90, 0.75, 0.50)
@@ -113,8 +114,14 @@ def analyze_frame(frame: np.ndarray, dn_max: int, black_level: float) -> dict[st
     rows, cols = coarse.shape
     py, px = np.unravel_index(int(np.argmax(coarse)), coarse.shape)
 
-    region = _blocks(central_region(image, 0.5), 12)
-    uniformity = float(np.ptp(region) / max(np.mean(region), 1e-9))
+    # The same estimator the run gates on, deliberately. Aiming to a number
+    # that the sweep then computes differently is how a field gets aimed to
+    # "2.5%" and gated at something else: this view is only useful if its
+    # target means what the measurement means.
+    #
+    # `image` already has the black level removed above, which is why no dark
+    # is passed -- the pedestal, not a dark frame, is what has to come off.
+    uniformity = field_uniformity(image[None, :, :], dark=None)
     saturated = float((frame >= 0.99 * dn_max).mean())
 
     # How much of the frame is within the tolerance band of the peak -- the

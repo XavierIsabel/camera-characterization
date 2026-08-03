@@ -13,9 +13,10 @@ uv run camchar aim   --driver basler                     # live view for aiming 
 uv run camchar check --driver basler                     # pre-flight the bench
 uv run camchar run --driver synthetic --profile quick    # end to end, no hardware
 uv run camchar run --driver basler --pixel-pitch-um 5.86 # the real thing
-uv run camchar report runs/<run-id>       # re-render from stored frames
+uv run camchar report runs/<run-id>       # redraw the report from stored metrics
+uv run camchar replay runs/<run-id>       # re-derive metrics from stored raw frames
 uv run camchar compare runs/<a> runs/<b>  # two runs, or two cameras
-uv run pytest -q                          # 122 tests, no hardware required
+uv run pytest -q                          # 158 tests, no hardware required
 ```
 
 Design and rationale: `../docs/superpowers/specs/2026-08-02-camera-characterization-design.md`

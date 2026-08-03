@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import math
 from contextlib import ExitStack
 from pathlib import Path
+from typing import Any
 
 import typer
 
@@ -19,6 +21,40 @@ app = typer.Typer(
         "leave the conclusion to you."
     ),
 )
+
+
+def restore_camera(
+    camera: Any,
+    fmt: dict[str, Any] | None,
+    level: dict[str, Any] | None,
+) -> None:
+    """Put the camera back as it was found, in the order the hardware allows.
+
+    Three things have to be right here, and the aim view got all three wrong.
+
+    **Stop the stream first.** Real drivers refuse a pixel-format change while
+    streaming -- qsensors raises ``Cannot change pixel_format while streaming``
+    -- so a teardown that restores before stopping raises every single time.
+    The aim view did exactly this, so every Ctrl-C ended in a traceback and the
+    format was never restored. It went unnoticed because the exception happens
+    on the way out, when the useful work is already done.
+
+    **Keep going after a failure.** These are independent restorations; one
+    failing is no reason to abandon the rest, and the camera is left in a worse
+    state if we stop early.
+
+    **Restore in reverse order of application**, so a device that couples the
+    settings sees the same sequence backwards.
+    """
+    for restore in (
+        lambda: camera.stop_streaming(),
+        lambda: camera.set_black_level(level["previous"]) if level else None,
+        lambda: camera.set_pixel_format(fmt["previous"]) if fmt else None,
+    ):
+        try:
+            restore()
+        except Exception:  # teardown must not mask the real error
+            continue
 
 
 def _bench(
@@ -152,10 +188,7 @@ def check(
             typer.echo("")
             results = bench_checks.preflight(camera, lamp_control, seconds)
         finally:
-            if level:
-                camera.set_black_level(level["previous"])
-            if fmt:
-                camera.set_pixel_format(fmt["previous"])
+            restore_camera(camera, fmt, level)
 
     for result in results:
         mark = "OK  " if result.ok else "FIX "
@@ -208,10 +241,7 @@ def aim(
             typer.echo("\nstopped")
         finally:
             # Leave the camera as it was found, exactly as a run does.
-            if level:
-                camera.set_black_level(level["previous"])
-            if fmt:
-                camera.set_pixel_format(fmt["previous"])
+            restore_camera(camera, fmt, level)
 
 
 @app.command()
@@ -288,10 +318,88 @@ def field(
 def report(
     directory: Path = typer.Argument(..., help="A run directory containing metrics.json."),
 ) -> None:
-    """Re-render the report from a stored run, without touching the camera."""
+    """Re-render the report from a stored run's *metrics*, without touching the camera.
+
+    This does not re-derive anything: it redraws the report from metrics.json
+    exactly as stored. To recompute the metrics themselves from the raw frames
+    -- after an estimator is corrected, say -- use `camchar replay`.
+    """
     results = CharacterizationRun.load_results(directory)
     path = write_report(results)
     typer.echo(f"Report: {path}")
+
+
+@app.command()
+def replay(
+    directory: Path = typer.Argument(..., help="A run directory containing raw/."),
+    pixel_pitch_um: float | None = typer.Option(
+        None, help="Pixel pitch in micrometres, so resolution figures get a scale."
+    ),
+    edge_frame: Path | None = typer.Option(
+        None, help="A .npy capture of a slanted-edge target, for the MTF measurement."
+    ),
+    note: str = typer.Option("", help="Why this run was re-derived."),
+) -> None:
+    """Re-derive a stored run's metrics from its raw frames, and re-render it.
+
+    Raw frames are kept precisely so a run can be re-derived when an estimator
+    improves. Nothing here touches the camera; the numbers change only because
+    the derivation did. The manifest records every replay, with the code
+    version, so a re-derived report is never mistaken for the acquired one.
+    """
+    from camchar.pipeline import replay as replay_run
+
+    before = {}
+    metrics_path = directory / "metrics.json"
+    if metrics_path.exists():
+        before = {
+            name: entry.get("value")
+            for name, entry in json.loads(metrics_path.read_text()).items()
+        }
+
+    run = replay_run(
+        directory, pixel_pitch_um=pixel_pitch_um, edge_frame=edge_frame, note=note
+    )
+
+    # Compare what was *written*, not what is in memory. `to_dict` normalises
+    # a NaN value to null, so diffing against the in-memory Estimate reports
+    # every NOT_MEASURED metric as having changed None -> nan when nothing in
+    # the file moved at all.
+    after = {
+        name: entry.get("value")
+        for name, entry in json.loads(metrics_path.read_text()).items()
+    }
+    changed = [
+        (name, before[name], after[name])
+        for name in sorted(set(before) & set(after))
+        if _materially_different(before[name], after[name])
+    ]
+
+    typer.echo(f"Re-derived {len(after)} metrics from {directory}")
+    if changed:
+        typer.echo(f"\n{len(changed)} changed:")
+        for name, old, new in changed:
+            typer.echo(f"  {name:<34} {old!s:>14} -> {new!s:<14}")
+    else:
+        typer.echo("  no metric changed")
+    for name in sorted(set(before) - set(after)):
+        typer.echo(f"  dropped: {name}")
+    for name in sorted(set(after) - set(before)):
+        typer.echo(f"  new:     {name}")
+    typer.echo(f"\nReport: {run.directory / 'report.html'}")
+
+
+def _materially_different(old: object, new: object) -> bool:
+    """Ignore float noise, so a replay that changed nothing says so."""
+    if old is None or new is None:
+        return old is not new
+    try:
+        a, b = float(old), float(new)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return old != new
+    if math.isnan(a) or math.isnan(b):
+        return math.isnan(a) != math.isnan(b)
+    return abs(a - b) > 1e-9 * max(abs(a), abs(b), 1.0)
 
 
 @app.command()

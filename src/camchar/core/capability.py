@@ -102,8 +102,63 @@ class Capabilities:
                 "polarization": self.is_polarization,
             },
             "pixel_classes": self.pixel_classes.describe(),
+            # The two fields the pixel-class map is derived from. `describe()`
+            # is a human summary and cannot be parsed back, so record these or
+            # a replayed polarization run silently re-derives as mono.
+            "polar_phase": self.polar_phase,
+            "bayer_pattern": self.bayer_pattern,
             "notes": list(self.notes),
         }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Capabilities:
+        """Rebuild from :meth:`to_dict`, for re-deriving a stored run.
+
+        ``pixel_classes`` is a derived property, so it is not restored from its
+        description -- that is a summary, not a serialization. What is restored
+        are the three fields it derives from, which is what makes a
+        polarization sensor re-derive per class exactly as it did live.
+
+        Manifests written before ``polar_phase`` and ``bayer_pattern`` were
+        recorded fall back to the mosaic kind stored alongside them, so older
+        runs still replay correctly.
+        """
+        width, height = data.get("resolution", [0, 0])
+        features = data.get("features", {})
+        mosaic = data.get("pixel_classes") or {}
+        kind = str(mosaic.get("kind", "mono"))
+
+        bayer = data.get("bayer_pattern")
+        if bayer is None and kind == "bayer":
+            bayer = "RGGB"
+
+        return cls(
+            driver=data.get("driver", "unknown"),
+            model=data.get("model", "unknown"),
+            serial=data.get("serial", "unknown"),
+            width=int(width),
+            height=int(height),
+            bit_depth=int(data.get("bit_depth", 8)),
+            exposure_limits_us=tuple(data.get("exposure_limits_us", (0, 0))),
+            gain_limits=tuple(data.get("gain_limits", (0.0, 0.0))),
+            pixel_format=data.get("pixel_format"),
+            available_pixel_formats=tuple(data.get("available_pixel_formats", ())),
+            has_temperature=bool(features.get("temperature", False)),
+            has_tec=bool(features.get("tec", False)),
+            has_binning=bool(features.get("binning", False)),
+            has_roi=bool(features.get("roi", False)),
+            has_black_level=bool(features.get("black_level", False)),
+            has_gamma=bool(features.get("gamma", False)),
+            has_test_pattern=bool(features.get("test_pattern", False)),
+            has_trigger=bool(features.get("trigger", False)),
+            has_chunk_timestamps=bool(features.get("chunk_timestamps", False)),
+            is_polarization=bool(
+                features.get("polarization", False) or kind == "dofp"
+            ),
+            polar_phase=data.get("polar_phase"),
+            bayer_pattern=bayer,
+            notes=list(data.get("notes", ())),
+        )
 
 
 def probe(camera: Any) -> Capabilities:
