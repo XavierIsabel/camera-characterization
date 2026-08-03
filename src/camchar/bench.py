@@ -125,10 +125,29 @@ def _find_saturation(
     return None, previous
 
 
-#: Slope above which a covered bench is leaking rather than dark. A real
-#: uncooled sensor near room temperature runs a few e-/s, which at a typical
-#: gain is well under 1 DN/s; anything above this is stray light.
-LEAK_LIMIT_DN_PER_S = 0.12
+#: Slope above which no plausible uncooled sensor's dark current could
+#: account for the signal, so it must be stray light regardless of shape. This
+#: is deliberately generous: at pre-flight time K is not yet known, so the
+#: check cannot convert DN/s into electrons and must not pretend to.
+LEAK_CEILING_DN_PER_S = 5.0
+
+#: Accumulated signal, in DN at the longest exposure tested, below which
+#: there is simply nothing to judge. Both tests below are *ratios*, and a
+#: ratio against a near-zero denominator explodes: a genuinely dark bench
+#: measured 0.003 DN/s and was reported as varying by 539% and having a
+#: 41-millionfold edge gradient, both of which are noise divided by nothing.
+#: Kept low: averaging millions of pixels pins the mean to a thousandth of a
+#: DN, so the slope is well determined long before the accumulated signal is
+#: visible in a single frame. The reference bench accumulates 0.67 DN.
+LEAK_NEGLIGIBLE_DN = 0.1
+
+#: Fractional variation between repeats above which the signal is ambient
+#: rather than thermal. This is the discriminator that actually works. Dark
+#: current at a fixed temperature is reproducible to well under a percent; on
+#: the reference bench it repeated to 0.6% across three trials, while the
+#: ambient it was competing with swung by 4x in two minutes and 240x between
+#: two consecutive commands.
+LEAK_INSTABILITY_LIMIT = 0.10
 
 #: Exposures the leak test walks, in microseconds. The top of the range must
 #: reach the longest exposure the dark blocks actually use, or the test cannot
@@ -136,71 +155,149 @@ LEAK_LIMIT_DN_PER_S = 0.12
 LEAK_TEST_EXPOSURES_US = (1_000, 100_000, 500_000, 1_000_000, 2_000_000)
 
 
-def check_darkness_over_exposure(camera: Any) -> Check:
+def check_darkness_over_exposure(camera: Any, repeats: int = 3) -> Check:
     """Is the bench dark *at the exposures the dark blocks actually use*?
 
     :func:`_check_darkness` looks for stray-light structure in a single frame
     at whatever exposure the camera happens to be at. That misses the failure
     that matters, because a leak is a *flux*: it accumulates with exposure
-    time, so it is invisible when short and dominant when long.
+    time, so it is invisible when short and dominant when long. A leak of
+    47 DN/s is 0.01 DN at 200 us -- far below the read noise -- and 95 DN over
+    the 2 s dark ramp, where dark current is fitted.
 
-    On the bench this cost a run. A leak of 47 DN/s is 0.01 DN at 200 us --
-    far below the 0.8 DN read noise, and undetectable -- but 95 DN over the
-    2 s dark ramp. Dark current is fitted from exactly that ramp, so the leak
-    landed in it directly: the run reported 409 e-/s at 39.8 C against 7.0
-    e-/s at 52 C from a previous run. Dark current *falls* as a sensor cools,
-    so the figure was impossible, and nothing in the pipeline noticed.
+    **A single slope cannot answer the question**, and an earlier version of
+    this check pretended otherwise. A leak and dark current are both a
+    constant rate accumulating with exposure; they are mathematically
+    identical, so no threshold on the slope alone can separate them. Setting
+    that threshold low enough to catch a leak makes it fail on real dark
+    current -- this check called a correctly sealed bench MARGINAL because the
+    sensor was at 40 C and genuinely producing 2.9 e-/s.
 
-    A leak and real dark current are mathematically identical -- both are a
-    constant rate accumulating over exposure -- so no estimator can separate
-    them after the fact. The only defence is making the leak small and
-    checking that it is.
+    Two things do separate them:
+
+    **Repeatability.** Dark current at a fixed temperature is reproducible to
+    a fraction of a percent. Ambient light is not, because rooms are not
+    stable: on the reference bench the same measurement moved 4x in two
+    minutes and 240x between consecutive commands, while the sealed version
+    repeated to 0.6%.
+
+    **Shape.** A leak enters through an opening, so it falls off with distance
+    from it -- a monotonic gradient toward one edge. This is reported rather
+    than judged, because real dark current is not flat either: readout
+    electronics along one edge self-heat, and dark current doubles every 6-8 C,
+    so a genuine 3x edge gradient is unremarkable. The direction is what makes
+    it useful -- it says where to look.
     """
     original = camera.get_exposure_us()
     low, high = camera.get_exposure_limits()
+    exposures = [e for e in LEAK_TEST_EXPOSURES_US if e <= high] or [max(low, 1_000)]
+
     try:
-        exposures, levels = [], []
-        for target in LEAK_TEST_EXPOSURES_US:
-            if target > high:
-                continue
-            camera.set_exposure_us(max(int(target), low))
-            accepted = float(camera.get_exposure_us())
-            camera.get_frame()  # discard: first frame after a change is stale
-            frames = np.stack(
-                [np.asarray(camera.get_frame(), dtype=np.float64) for _ in range(2)]
-            )
-            exposures.append(accepted / 1e6)
-            levels.append(float(frames.mean()))
+        slopes: list[float] = []
+        accumulated: np.ndarray | None = None
+        for _ in range(max(int(repeats), 1)):
+            secs, levels, frames = [], [], {}
+            for target in exposures:
+                camera.set_exposure_us(max(int(target), low))
+                accepted = float(camera.get_exposure_us())
+                camera.get_frame()  # discard: first frame after a change is stale
+                stack = np.stack(
+                    [np.asarray(camera.get_frame(), dtype=np.float64) for _ in range(2)]
+                )
+                secs.append(accepted / 1e6)
+                levels.append(float(stack.mean()))
+                frames[target] = stack.mean(axis=0)
+            if len(secs) >= 2:
+                slopes.append(float(np.polyfit(secs, levels, 1)[0]))
+            if len(exposures) >= 2:
+                accumulated = frames[exposures[-1]] - frames[exposures[0]]
     finally:
         camera.set_exposure_us(int(original))
 
-    if len(exposures) < 2:
+    if not slopes:
         return Check(
             "darkness over exposure",
             True,
             "camera's exposure range is too narrow to run the leak test",
         )
 
-    slope, _ = np.polyfit(exposures, levels, 1)
-    slope = float(slope)
-    if slope > LEAK_LIMIT_DN_PER_S:
-        longest = max(exposures)
+    slope = float(np.mean(slopes))
+    longest_s = max(exposures) / 1e6
+    accumulated_dn = slope * longest_s
+
+    if accumulated_dn < LEAK_NEGLIGIBLE_DN:
+        return Check(
+            "darkness over exposure",
+            True,
+            f"only {accumulated_dn:.2f} DN accumulates over {longest_s:.1f} s "
+            f"({slope:.4f} DN/s); nothing measurable is reaching the sensor",
+        )
+
+    spread = (max(slopes) - min(slopes)) / max(abs(slope), 1e-9) if len(slopes) > 1 else 0.0
+    shape = _accumulation_shape(accumulated)
+
+    if slope > LEAK_CEILING_DN_PER_S:
         return Check(
             "darkness over exposure",
             False,
-            f"with the source covered the level still rises {slope:.2f} DN/s "
-            f"with exposure, reaching {slope * longest:.0f} DN at {longest:.1f} s",
-            "Light is leaking in. It accumulates with exposure exactly as dark "
-            "current does, so it cannot be separated afterwards and will be "
-            "reported as dark current. Block the source upstream of the "
-            "diffuser rather than switching it off, put a cover over the "
-            "camera, and darken the room.",
+            f"the level rises {slope:.2f} DN/s with exposure{shape}",
+            "Far too much for any uncooled sensor's dark current, so this is a "
+            "light leak. It accumulates with exposure exactly as dark current "
+            "does and cannot be separated afterwards. Cap the aperture -- that "
+            "seals at the last surface before the sensor, rather than trying to "
+            "make the whole enclosure light-tight.",
         )
+
+    if len(slopes) > 1 and spread > LEAK_INSTABILITY_LIMIT:
+        return Check(
+            "darkness over exposure",
+            False,
+            f"the level rises {slope:.3f} DN/s, but varied by {100 * spread:.0f}% "
+            f"between repeats{shape}",
+            "Dark current at a fixed temperature repeats to well under a "
+            "percent; something this variable is ambient light. Cap the "
+            "aperture, turn the room lights off, and keep the room settled "
+            "while measuring.",
+        )
+
     return Check(
         "darkness over exposure",
         True,
-        f"level rises only {slope:.3f} DN/s with exposure; no measurable leak",
+        f"level rises {slope:.3f} DN/s, repeatable to {100 * spread:.1f}%"
+        f"{shape}. Stable enough to be the sensor's own dark current",
     )
+
+
+def _accumulation_shape(accumulated: np.ndarray | None) -> str:
+    """Describe where the accumulated signal is strongest, if anywhere.
+
+    Reported, not judged. Hot pixels are masked first or a few hundred point
+    defects dominate the extremes and every bench looks structured.
+    """
+    if accumulated is None or accumulated.size == 0:
+        return ""
+    if float(np.mean(accumulated)) < LEAK_NEGLIGIBLE_DN:
+        return ""
+    median = float(np.median(accumulated))
+    clean = np.where(accumulated > median + 20.0, median, accumulated)
+    rows, cols = clean.mean(axis=1), clean.mean(axis=0)
+
+    def ends(profile: np.ndarray) -> tuple[float, float]:
+        edge = max(len(profile) // 8, 1)
+        return float(profile[:edge].mean()), float(profile[-edge:].mean())
+
+    left, right = ends(cols)
+    top, bottom = ends(rows)
+    floor = max(min(left, right, top, bottom), 1e-9)
+    horizontal, vertical = max(left, right) / floor, max(top, bottom) / floor
+
+    if max(horizontal, vertical) < 1.5:
+        return ", and flat across the frame"
+    if horizontal >= vertical:
+        where = "the right" if right > left else "the left"
+        return f", concentrated toward {where} edge ({horizontal:.1f}x)"
+    where = "the bottom" if bottom > top else "the top"
+    return f", concentrated toward {where} edge ({vertical:.1f}x)"
 
 
 def _check_darkness(dark: np.ndarray, dn_max: int) -> Check:

@@ -140,9 +140,16 @@ class _LeakyCamera:
         return self.exposure_us
 
     def get_frame(self) -> np.ndarray:
-        level = self.offset_dn + self.leak_dn_per_s * (self.exposure_us / 1e6)
+        rate = self.leak_dn_per_s * next(self._wobble)
+        level = self.offset_dn + rate * (self.exposure_us / 1e6)
         frame = self._rng.normal(level, 0.8, size=(64, 64))
         return np.clip(frame, 0, 4095).astype(np.uint16)
+
+    @property
+    def _wobble(self):
+        """Ambient light is not stable; dark current is. Subclasses vary it."""
+        while True:
+            yield 1.0
 
 
 def test_darkness_check_catches_a_leak_only_visible_at_long_exposure():
@@ -297,3 +304,66 @@ def test_bench_preflight_uniformity_uses_the_shared_estimator():
     found = re.search(r"([\d.]+)%", check.detail)
     assert found, f"no percentage in {check.detail!r}"
     assert float(found.group(1)) == pytest.approx(100 * expected, rel=0.05)
+
+
+class _VaryingLeakCamera(_LeakyCamera):
+    """Ambient light: the same nominal rate, drifting between measurements.
+
+    This is the real failure. On the bench the same measurement moved 4x in
+    two minutes and 240x between two consecutive commands, while the sealed
+    version repeated to 0.6%. Variability, not magnitude, is what identifies
+    a leak -- magnitude alone cannot, because dark current is the same kind
+    of signal.
+    """
+
+    _LEVELS = (0.4, 1.0, 2.5)
+
+    def set_exposure_us(self, us: int) -> None:
+        # A new ramp starts at the shortest exposure; the room has moved on.
+        if int(us) <= 1_000:
+            self._ramp = getattr(self, "_ramp", -1) + 1
+        super().set_exposure_us(us)
+
+    @property
+    def _wobble(self):
+        level = self._LEVELS[getattr(self, "_ramp", 0) % len(self._LEVELS)]
+        while True:
+            yield level
+
+
+def test_darkness_check_accepts_real_dark_current_that_is_stable():
+    """The bug this replaced: a correctly sealed bench was called MARGINAL.
+
+    0.335 DN/s is what the reference camera genuinely produces at 40 C --
+    about 2.9 e-/s. A threshold low enough to catch a leak fails on this, so
+    the check must judge stability instead of magnitude.
+    """
+    from camchar.bench import check_darkness_over_exposure
+
+    check = check_darkness_over_exposure(_LeakyCamera(leak_dn_per_s=0.335))
+    assert check.ok, f"stable dark current must pass: {check.detail}"
+    assert "dark current" in check.detail.lower()
+
+
+def test_darkness_check_catches_a_leak_by_its_instability():
+    """Same magnitude as the test above, but varying. Must fail."""
+    from camchar.bench import check_darkness_over_exposure
+
+    check = check_darkness_over_exposure(_VaryingLeakCamera(leak_dn_per_s=0.335))
+    assert not check.ok, f"a varying signal must fail: {check.detail}"
+    assert "ambient" in (check.detail + check.advice).lower()
+
+
+def test_darkness_check_reports_where_a_leak_enters():
+    """The direction is the actionable part -- it says where to look."""
+    from camchar.bench import _accumulation_shape
+
+    frame = np.ones((64, 64)) * 2.0
+    frame[:, 48:] = 20.0  # bright down the right-hand edge
+    assert "right" in _accumulation_shape(frame)
+
+    frame = np.ones((64, 64)) * 2.0
+    frame[:16, :] = 20.0  # bright along the top
+    assert "top" in _accumulation_shape(frame)
+
+    assert "flat" in _accumulation_shape(np.ones((64, 64)) * 5.0)
