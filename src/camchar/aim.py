@@ -71,6 +71,10 @@ EXPOSURE_DEADBAND = (0.45, 1.8)
 #: a peak at 1.67x target counted as acceptable while 43% of the frame was
 #: pinned at the ceiling.
 CLIPPING_LIMIT = 0.001
+#: Longest exposure the live view will ever request. Beyond a few hundred
+#: milliseconds a frame can outlast the stream's own timeout, and the view then
+#: reports an acquisition failure it created itself by chasing a dark field.
+MAX_VIEW_EXPOSURE_US = 200_000
 
 
 @dataclass
@@ -184,7 +188,7 @@ class _Streamer:
     #: the camera at seconds-long exposures, and since each frame then takes
     #: that long, the auto-exposure loop needs minutes to climb back down --
     #: the view appears frozen while it is in fact working correctly.
-    MAX_STARTUP_EXPOSURE_US = 100_000
+    MAX_STARTUP_EXPOSURE_US = MAX_VIEW_EXPOSURE_US
 
     def __init__(self, camera: Any) -> None:
         self.camera = camera
@@ -246,6 +250,14 @@ class _Streamer:
         self.camera.set_exposure_us(value)
         if was_streaming:
             self.start()
+
+    def reset_exposure(self) -> None:
+        """Return to a short exposure that a stream can certainly deliver."""
+        try:
+            low, _ = self.camera.get_exposure_limits()
+            self.set_exposure(max(low, 5_000))
+        except Exception:
+            pass
 
     def recover(self) -> None:
         """Tear the stream down and rebuild it after repeated failures."""
@@ -330,6 +342,10 @@ def _grab_loop(camera: Any, state: AimState, dn_max: int, black_level: float) ->
             # one buffer was late. Rebuild it rather than retrying into a hole.
             if consecutive_failures % 5 == 0:
                 try:
+                    # Drop the exposure back to something a stream can deliver
+                    # before rebuilding. Rebuilding at a too-long exposure just
+                    # produces the same timeout on the next frame.
+                    streamer.reset_exposure()
                     streamer.recover()
                 except Exception:
                     pass
@@ -359,6 +375,13 @@ def _retarget_exposure(
         return False
 
     low, high = camera.get_exposure_limits()
+    # Cap well below the camera's maximum. A dim or covered field otherwise
+    # drives exposure toward seconds, and a frame that takes longer than the
+    # stream's own timeout simply never arrives -- the view then reports
+    # "Frame acquisition timed out" forever, having caused it itself. If the
+    # field cannot be seen inside this cap, the answer is "too dark", not a
+    # longer exposure.
+    high = min(high, MAX_VIEW_EXPOSURE_US)
     current = int(camera.get_exposure_us())
     scale = min(max(1.0 / ratio, 0.3), 3.0)
     wanted = int(min(max(current * scale, low), high))
