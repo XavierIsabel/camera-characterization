@@ -29,7 +29,7 @@ from camchar.acquire.blocks import Applicability, Block, BlockAborted
 from camchar.acquire.lamp import Lamp, NullLamp
 from camchar.core.run import CharacterizationRun
 from camchar.core.uncertainty import ErrorTerm, Estimate
-from camchar.metrics import dsnu_prnu
+from camchar.metrics import digital, dsnu_prnu
 from camchar.metrics.gain import (
     PTCDataset,
     PTCPoint,
@@ -353,6 +353,17 @@ class PhotonTransferBlock(Block):
         gain = results["system_gain_dn_per_e"]
         self._backfill_electron_metrics(run, gain)
         self._analyze_prnu(run, gain)
+
+        # The missing-codes check moved here from block B: this sweep walks the
+        # converter across its whole range with matched darks, which is a better
+        # ramp than block B could acquire, and it costs no extra lamp handling.
+        lit_stack = np.concatenate([p.lit for p in points[:: max(len(points) // 8, 1)]])
+        gate = digital.missing_codes(lit_stack, run.capabilities.bit_depth)
+        run.add_gate(gate)
+        if gate.metrics:
+            run.add_metrics(
+                {f"missing_ADC_codes_{k}": v for k, v in gate.metrics.items()}
+            )
 
         curve = build_curve(dataset)
         run.add_figure(

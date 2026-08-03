@@ -8,6 +8,7 @@ and that a camera missing a capability degrades honestly rather than crashing.
 
 from __future__ import annotations
 
+import itertools
 import json
 
 import numpy as np
@@ -341,3 +342,76 @@ class TestNonUniformFieldIsRefused:
             root=tmp_path,
         )
         assert "d_ptc" in run.blocks_run, run.blocks_skipped.get("d_ptc")
+
+
+class TestLampHandlingIsMinimal:
+    """Every lamp change is someone walking to the bench and moving a cover.
+
+    Five interventions is what let a carefully aimed 3.4% field drift to 9.6%
+    between aiming and measuring, which then degraded full well, dynamic range
+    and PRNU together. The ordering exists to keep that count down.
+    """
+
+    class _CountingLamp:
+        def __init__(self):
+            self.sequence: list[str] = []
+            self._state = None
+
+        @property
+        def can_switch(self) -> bool:
+            return True
+
+        def on(self):
+            self._switch("on")
+
+        def off(self):
+            self._switch("off")
+
+        def _switch(self, state):
+            if self._state == state:
+                return
+            self._state = state
+            self.sequence.append(state)
+
+    def test_a_quick_run_needs_at_most_three_lamp_changes(
+        self, tmp_path, bench, quick_config
+    ):
+        camera = SyntheticCamera(SensorTruth(width=64, height=64, seed=81))
+        lamp = self._CountingLamp()
+        # The synthetic camera's illumination follows the lamp.
+        rate = camera.sensor.photon_rate_for_fraction(1.0, 0.01)
+        real_on, real_off = lamp.on, lamp.off
+
+        def on():
+            real_on()
+            camera.illumination_e_per_s = rate
+
+        def off():
+            real_off()
+            camera.illumination_e_per_s = 0.0
+
+        lamp.on, lamp.off = on, off
+        lamp.on()
+        lamp.sequence.clear()
+        lamp._state = "on"
+
+        run = characterize(
+            camera, bench=bench, config=quick_config, lamp=lamp, root=tmp_path
+        )
+        assert "d_ptc" in run.blocks_run, run.blocks_skipped.get("d_ptc")
+
+        changes = lamp.sequence
+        # The trailing "on" is the run putting the lamp back afterwards, not a
+        # step the measurement waits on, so three interventions are actually
+        # asked of the operator: cover, uncover, cover.
+        assert changes[-1] == "on", f"the run should leave the lamp on: {changes}"
+        during_measurement = changes[:-1]
+        assert len(during_measurement) <= 3, (
+            f"a quick run should ask for at most three lamp changes, got "
+            f"{len(during_measurement)}: {during_measurement}"
+        )
+        assert during_measurement == ["off", "on", "off"], (
+            f"expected cover -> uncover -> cover, got {during_measurement}"
+        )
+        # And they must alternate -- a repeat would be pure wasted handling.
+        assert all(a != b for a, b in itertools.pairwise(changes))

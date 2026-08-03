@@ -50,10 +50,11 @@ class DarkBlock(Block):
                     "DSNU and the defect maps are all wrong"
                 ),
             )
-        try:
-            self._acquire_dark(camera, run, config, low, high)
-        finally:
-            self.lamp.on()
+        # Deliberately leaves the lamp off. Restoring it here would force an
+        # uncover the very next block undoes, and each cycle is a physical
+        # intervention on a rig whose alignment is hard-won. Whoever needs light
+        # next asks for it.
+        self._acquire_dark(camera, run, config, low, high)
 
     def _acquire_dark(
         self, camera: Any, run: CharacterizationRun, config: Any, low: int, high: int

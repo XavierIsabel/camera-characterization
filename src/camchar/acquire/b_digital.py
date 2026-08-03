@@ -34,19 +34,12 @@ class DigitalIntegrityBlock(Block):
         self.lamp.off()
         dark = self.grab(camera, 24, settle_frames=2)
         run.save_frames(self.name, "dark", dark, exposure_us=exposure)
-        self.lamp.on()
-
-        # A ramp is needed to look for missing ADC codes: the codes have to be
-        # visited before their absence means anything. Sweeping exposure over a
-        # lit scene walks the converter through its range.
-        ramp_frames = []
-        low, high = camera.get_exposure_limits()
-        for fraction in np.linspace(0.05, 1.0, 12):
-            target = int(low + fraction * min(high - low, 200_000))
-            self.set_exposure(camera, target)
-            ramp_frames.append(self.grab(camera, 2))
-        ramp = np.concatenate(ramp_frames)
-        run.save_frames(self.name, "ramp", ramp)
+        # No illumination ramp here. It existed only to walk the ADC through
+        # its range so missing codes could be looked for, and the
+        # photon-transfer sweep does exactly that, further and with matched
+        # darks. Acquiring it here would cost an extra uncover/cover cycle --
+        # and every cycle is someone handling a rig whose alignment took real
+        # effort to achieve. The check now runs in block D over the sweep.
 
         if getattr(camera, "get_test_patterns", None):
             self._acquire_test_pattern(camera, run)
@@ -74,13 +67,11 @@ class DigitalIntegrityBlock(Block):
 
     def analyze(self, run: CharacterizationRun) -> None:
         dark = run.load_frames(self.name, "dark")
-        ramp = run.load_frames(self.name, "ramp")
         bit_depth = run.capabilities.bit_depth
 
         gates = [
             digital.bit_alignment(dark, bit_depth),
             digital.black_level_clipping(dark),
-            digital.missing_codes(ramp, bit_depth),
         ]
 
         try:

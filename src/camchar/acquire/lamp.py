@@ -44,9 +44,15 @@ class PromptLamp:
         return True
 
     def on(self) -> None:
+        if getattr(self, "_state", None) == "on":
+            return
+        self._state = "on"
         self._prompt("Uncover the source (lamp ON), then press Enter")
 
     def off(self) -> None:
+        if getattr(self, "_state", None) == "off":
+            return
+        self._state = "off"
         self._prompt("Cover the source completely (lamp OFF), then press Enter")
 
 
@@ -119,8 +125,23 @@ class FileLamp:
     def off(self) -> None:
         self._request("off")
 
+    def _already(self, state: str) -> bool:
+        """Skip a request for the state the lamp is already in.
+
+        Every request is a physical intervention: someone walks to the bench and
+        moves a cover. Repeat requests for an unchanged state are pure handling,
+        and handling is what knocks a carefully aimed field out of alignment.
+        """
+        if getattr(self, "_state", None) == state:
+            return True
+        self._state = state
+        return False
+
     def _request(self, state: str) -> None:
         import time
+
+        if self._already(state):
+            return
 
         # Every request carries a fresh serial number, and the acknowledgement
         # must quote it back. Without this, an acknowledgement written for an
