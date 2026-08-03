@@ -506,3 +506,51 @@ class TestPrimer:
         for idea in ("Poisson", "photon transfer", "variance equals mean",
                      "shot noise", "PRNU", "DSNU", "1 &divide; PRNU"):
             assert idea in page, f"primer omits {idea!r}"
+
+
+class TestPrimerCoverage:
+    """The primer explains why the measurements work. It has to cover the
+    measurements the tool actually makes, or a block ships with numbers and no
+    explanation of what makes them meaningful.
+    """
+
+    def test_primer_covers_every_acquisition_block(self):
+        from camchar.report.primer import render_primer
+
+        page = render_primer().lower()
+        # One phrase per block that only its section would contain.
+        required = {
+            "b_digital": "black-level clipping",
+            "c_dark": "excess kurtosis",
+            "d_ptc": "shot-limited",
+            "e_timing": "jitter",
+            "f_response": "unity-gain point",
+            "g_stability": "allan deviation",
+            "h_spatial": "nyquist",
+            "i_correction": "residual prnu",
+        }
+        missing = [block for block, phrase in required.items() if phrase not in page]
+        assert not missing, f"primer has no section covering: {missing}"
+
+    def test_primer_explains_how_uncertainty_is_built(self):
+        from camchar.report.primer import render_primer
+
+        page = render_primer().lower()
+        for phrase in ("type a", "type b", "bootstrap", "degraded"):
+            assert phrase in page, f"primer does not explain {phrase!r}"
+
+    def test_primer_contents_match_its_headings(self):
+        import re
+
+        from camchar.report.primer import render_primer
+
+        page = render_primer()
+        listed = re.findall(r"<li>([^<]+)</li>", page[: page.index("<h2")])
+        headings = [
+            re.sub(r"^\d+\.\s*", "", h)
+            for h in re.findall(r"<h2[^>]*>([^<]+)</h2>", page)
+            if re.match(r"^\d+\.", h)
+        ]
+        assert [h.strip() for h in headings] == [item.strip() for item in listed], (
+            "table of contents and section headings have drifted apart"
+        )
