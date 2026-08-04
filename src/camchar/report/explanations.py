@@ -183,8 +183,83 @@ EXPLANATIONS: dict[str, Explanation] = {
         read=(
             "For photometry this is a systematic floor: a 1% linearity error "
             "means intensity ratios are good to about 1% no matter how long you "
-            "average. It can be calibrated out with a measured response curve, "
-            "which is worth doing only if it is larger than your other errors."
+            "average. But read it with the three figures below before treating "
+            "it as a fault -- on a sensor whose response bends smoothly, this "
+            "number describes the straight line as much as the camera, and the "
+            "largest relative miss always lands on the smallest signal."
+        ),
+    ),
+    "linearity_compression_pct": E(
+        title="Response compression",
+        group="core",
+        what=(
+            "How much steepness the response loses between the faint end and "
+            "saturation. This is the knee itself: as the well fills, each extra "
+            "photon moves the output slightly less."
+        ),
+        how=(
+            "The slope over the bottom third of the assessed range against the "
+            "slope over the top third. Local slopes rather than one global fit, "
+            "so the number is about the response and not about where a line "
+            "happened to be anchored."
+        ),
+        error=(
+            "Lamp drift is folded in as a measured term, exactly as for the "
+            "linearity error: a source that fades during the sweep looks like "
+            "a response that compresses, and nothing in the data can tell them "
+            "apart after the fact."
+        ),
+        read=(
+            "Unlike the linearity error above, this does not depend on the "
+            "choice of fit, so it is the honest description of the curve. A few "
+            "percent is ordinary for a CMOS sensor near full well."
+        ),
+    ),
+    "linearity_residual_quadratic_pct": E(
+        title="Irregularity after a smooth fit",
+        group="core",
+        what=(
+            "What is left of the linearity error once smooth curvature is "
+            "accounted for. Smooth compression can be calibrated out with a "
+            "single second-order correction; a kink or a step cannot."
+        ),
+        how=(
+            "A second-order polynomial is fitted over the same range, and the "
+            "largest remaining deviation is reported."
+        ),
+        error=(
+            "Carries the same measured lamp-drift term as the linearity error, "
+            "since smooth drift is absorbed by a smooth fit and would flatter "
+            "this figure."
+        ),
+        read=(
+            "Compare it against the linearity error. Large linear error with a "
+            "small residual here means the response is a smooth curve and is "
+            "correctable. Both large means it is genuinely irregular, and no "
+            "simple correction will help."
+        ),
+    ),
+    "linearity_range_1pct_frac": E(
+        title="Linear range (to 1%)",
+        group="core",
+        what=(
+            "The fraction of saturation below which a straight line still fits "
+            "the response to within one percent."
+        ),
+        how=(
+            "The fit is extended upward from the faint end until the deviation "
+            "first exceeds 1%; the last level that held is reported."
+        ),
+        error=(
+            "Quantised by the sweep itself: the answer can only land on a rung "
+            "that was actually measured, so a coarse sweep reports a coarse "
+            "range."
+        ),
+        read=(
+            "The directly actionable figure. Work below this level and "
+            "linearity costs you nothing, with no correction and no "
+            "calibration. Above it, either apply a response curve or accept the "
+            "compression."
         ),
     ),
     "prnu_pct": E(

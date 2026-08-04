@@ -348,6 +348,106 @@ def build_curve(dataset: PTCDataset, indices: NDArray | None = None) -> PTCCurve
 
 
 
+def decompose_linearity(
+    exposure_us: NDArray, signal_dn: NDArray, saturation_dn: float
+) -> dict[str, float]:
+    """Linearity as its parts, not as one worst-case number.
+
+    The conventional figure is the largest deviation from a straight line
+    fitted across the range. It is what everyone quotes and it is kept, but on
+    a sensor with a soft knee it describes the line as much as the camera.
+
+    The reference acA1920 reported −8.01%, which reads like a defect at the
+    faint end and is not one. Local slope there is flat to ±0.8% from 6% to 35%
+    of saturation, and a faint-only fit passes through the origin at −0.31 DN.
+    The response is a smooth compressive curve: 0.45% residual to a quadratic
+    against 6.33% to a line. Fitting one line across a curve pulls it toward
+    the bright points, so it over-predicts the faint end, and the largest
+    *relative* miss necessarily lands on the smallest signal -- 19 DN of misfit
+    on a 237 DN reading is 8%. Real arithmetic about a badly chosen model.
+
+    So three more numbers, each answering a question the headline cannot:
+
+    ``linearity_compression_pct``
+        How much steepness the response loses between the faint end and
+        saturation. This is the knee itself, in physical terms, and unlike the
+        headline it does not depend on where a line was fitted.
+
+    ``linearity_residual_quadratic_pct``
+        What is left after a second-order fit. Smooth compression is
+        *correctable* -- one quadratic takes the reference sensor's whole range
+        to 0.45% -- while a kink or a step is not. This separates the two, so a
+        large linear residual with a small quadratic one means "calibratable",
+        and both large means "genuinely irregular".
+
+    ``linearity_range_1pct_frac``
+        The fraction of saturation below which a straight line still fits to
+        ±1%. The directly actionable one: work below it and linearity costs you
+        nothing.
+    """
+    nan = float("nan")
+    empty = {
+        "linearity_error_min_pct": nan,
+        "linearity_error_max_pct": nan,
+        "linearity_compression_pct": nan,
+        "linearity_residual_quadratic_pct": nan,
+        "linearity_range_1pct_frac": nan,
+    }
+
+    exposure_us = np.asarray(exposure_us, dtype=np.float64)
+    signal_dn = np.asarray(signal_dn, dtype=np.float64)
+    low, high = LINEARITY_RANGE
+    mask = (signal_dn >= low * saturation_dn) & (signal_dn <= high * saturation_dn)
+    t, s = exposure_us[mask], signal_dn[mask]
+    if t.size < 3:
+        return empty
+
+    def line_residual_pct(ts: NDArray, ss: NDArray) -> NDArray:
+        slope, intercept, _, _ = fit_line(ts, ss)
+        fitted = slope * ts + intercept
+        with np.errstate(divide="ignore", invalid="ignore"):
+            dev = 100.0 * (ss - fitted) / fitted
+        return dev[np.isfinite(dev)]
+
+    deviation = line_residual_pct(t, s)
+    out = dict(empty)
+    if deviation.size:
+        out["linearity_error_min_pct"] = float(np.min(deviation))
+        out["linearity_error_max_pct"] = float(np.max(deviation))
+    if t.size < 6:
+        return out
+
+    # Compression: slope over the bottom third against the top third. Local
+    # slopes rather than one global fit, so the number is about the response
+    # and not about where a line happened to be anchored.
+    # At least three points per third: fit_line refuses fewer, and a slope
+    # from two points is a chord, not a fit.
+    third = max(t.size // 3, 3)
+    faint_slope = float(fit_line(t[:third], s[:third])[0])
+    bright_slope = float(fit_line(t[-third:], s[-third:])[0])
+    if faint_slope > 0:
+        out["linearity_compression_pct"] = 100.0 * (1.0 - bright_slope / faint_slope)
+
+    # What a smooth correction cannot remove.
+    quad = np.polyfit(t, s, 2)
+    fitted = np.polyval(quad, t)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        q_resid = 100.0 * (s - fitted) / fitted
+    q_resid = q_resid[np.isfinite(q_resid)]
+    if q_resid.size:
+        out["linearity_residual_quadratic_pct"] = float(np.max(np.abs(q_resid)))
+
+    # How far up the range a straight line still holds to 1%. Walk outward from
+    # the faint end and keep the largest ceiling that survives.
+    best = 0.0
+    for stop in range(3, t.size + 1):
+        dev = line_residual_pct(t[:stop], s[:stop])
+        if dev.size and np.max(np.abs(dev)) <= 1.0:
+            best = float(s[stop - 1] / saturation_dn)
+    out["linearity_range_1pct_frac"] = best
+    return out
+
+
 def _derive_all(curve: PTCCurve, read_noise_dn: float) -> dict[str, float]:
     """Every PTC-derived quantity, from one curve. Pure, no uncertainty.
 
@@ -393,23 +493,8 @@ def _derive_all(curve: PTCCurve, read_noise_dn: float) -> dict[str, float]:
 
     snr_max = math.sqrt(full_well_e) if full_well_e > 0 else math.nan
 
-    # --- linearity: signal against exposure over the central range ---
-    low, high = LINEARITY_RANGE
-    lin_mask = (curve.signal_dn >= low * saturation_dn) & (
-        curve.signal_dn <= high * saturation_dn
-    )
-    if np.count_nonzero(lin_mask) >= 3:
-        slope, intercept, _, _ = fit_line(
-            curve.exposure_us[lin_mask], curve.signal_dn[lin_mask]
-        )
-        fitted = slope * curve.exposure_us[lin_mask] + intercept
-        with np.errstate(divide="ignore", invalid="ignore"):
-            deviation = 100.0 * (curve.signal_dn[lin_mask] - fitted) / fitted
-        deviation = deviation[np.isfinite(deviation)]
-        linearity_min = float(np.min(deviation)) if deviation.size else math.nan
-        linearity_max = float(np.max(deviation)) if deviation.size else math.nan
-    else:
-        linearity_min = linearity_max = math.nan
+    # --- linearity: the headline number and what it is made of ---
+    linearity = decompose_linearity(curve.exposure_us, curve.signal_dn, saturation_dn)
 
     return {
         "system_gain_dn_per_e": gain,
@@ -422,8 +507,7 @@ def _derive_all(curve: PTCCurve, read_noise_dn: float) -> dict[str, float]:
         "dynamic_range_db": dynamic_range_db,
         "sensitivity_threshold_e": threshold_e,
         "snr_max": snr_max,
-        "linearity_error_min_pct": linearity_min,
-        "linearity_error_max_pct": linearity_max,
+        **linearity,
     }
 
 
@@ -487,6 +571,8 @@ def analyze(
         for key, scale in (
             ("linearity_error_min_pct", 100.0),
             ("linearity_error_max_pct", 100.0),
+            ("linearity_compression_pct", 100.0),
+            ("linearity_residual_quadratic_pct", 100.0),
         ):
             drift_terms[key] = [
                 ErrorTerm(
@@ -513,6 +599,9 @@ def analyze(
         "snr_max": "x",
         "linearity_error_min_pct": "%",
         "linearity_error_max_pct": "%",
+        "linearity_compression_pct": "%",
+        "linearity_residual_quadratic_pct": "%",
+        "linearity_range_1pct_frac": "",
     }
 
     estimates: dict[str, Estimate] = {}
@@ -530,7 +619,12 @@ def analyze(
         )
 
     if drift is None:
-        for key in ("linearity_error_min_pct", "linearity_error_max_pct"):
+        for key in (
+            "linearity_error_min_pct",
+            "linearity_error_max_pct",
+            "linearity_compression_pct",
+            "linearity_residual_quadratic_pct",
+        ):
             estimates[key] = estimates[key].degraded(
                 "no revisit point in the sweep, so lamp drift is unquantified "
                 "and not included in this uncertainty"

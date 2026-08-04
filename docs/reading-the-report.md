@@ -798,6 +798,37 @@ so it over-predicts at the faint end, and the largest *relative* residual lands
 on the smallest signal — 19 DN of misfit on a 237 DN reading is 8%. The number
 is real arithmetic about a badly chosen model, not a defect at 6% of saturation.
 
+### The report now says this directly
+
+Three new rows decompose the headline, and across your three runs they say
+something the headline actively hides:
+
+| | Aug-02 | Aug-03 am | **Aug-03 pm** |
+|---|---|---|---|
+| linearity error (headline) | −5.85% | −5.69% | **−8.01%** |
+| response compression | 5.85% | 5.68% | **4.71%** |
+| irregularity after a quadratic | 0.38% | 0.47% | **0.73%** |
+| linear to 1% up to | 53% | 55% | **51%** of saturation |
+
+**The headline says the newest run is 40% worse. The physics says it is the
+least compressed of the three.** Compression fell from 5.85% to 4.71%, the
+residual after a smooth fit stayed under 1% in every run, and the range over
+which a straight line holds to 1% is the same ~53% throughout.
+
+Your sensor's linearity did not change. The −8.01% is the wider exposure span
+(374× rather than 12.5×) pushing the faintest assessed rung further down, where
+the same absolute misfit is a larger relative one.
+
+Read the three together:
+
+- **compression** is the knee itself, and does not depend on where a line was
+  fitted — the honest description of the curve.
+- **irregularity after a quadratic** separates what a calibration can fix from
+  what it cannot. Under 1% here means one second-order correction handles your
+  whole range.
+- **linear to 1%** is the actionable one: below ~51% of saturation, linearity
+  costs you nothing at all.
+
 **What to do with it:**
 
 - **Below ~35% of full scale you are linear to ±0.8%.** That is excellent, and
