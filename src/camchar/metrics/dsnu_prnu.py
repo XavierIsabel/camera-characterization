@@ -56,8 +56,9 @@ class SpatialNoiseResult:
     per_class: dict[str, Estimate]
     combined: Estimate
     #: Standard deviation of the per-class means over their average. Zero for
-    #: mono; for DoFP this is the analyzer transmission mismatch, which is a
-    #: calibration constant rather than a defect.
+    #: mono; for DoFP it is the analyzer transmission mismatch *plus* any
+    #: polarization in the illumination, which one measurement cannot
+    #: separate. Rotating the camera splits them. Not a defect either way.
     cross_class_spread: Estimate
 
     def to_dict(self) -> dict[str, object]:
@@ -216,8 +217,11 @@ def prnu(
             "%",
             note=(
                 "spread of per-class mean response. On a polarization sensor "
-                "this is the analyzer transmission mismatch and belongs in the "
-                "calibration, not in PRNU"
+                "this is the analyzer transmission mismatch AND any "
+                "polarization in the illumination, which a single measurement "
+                "cannot separate -- rotate the camera about its optical axis "
+                "and re-measure to split them. Only the camera term belongs "
+                "in a calibration"
             ),
         )
     )

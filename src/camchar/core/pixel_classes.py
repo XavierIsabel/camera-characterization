@@ -21,7 +21,8 @@ why the Basler acA1920-40um exercises the same code path as the polarization
 camera with no special-casing anywhere downstream.
 
 A secondary payoff: for a DoFP sensor the *cross-class* spread is not an error
-term, it is the analyzer transmission mismatch -- a real calibration constant
+term, it is the analyzer transmission mismatch plus any polarization in the
+illumination -- only the first is a calibration constant
 worth reporting. So the report shows both within-class and across-class figures.
 """
 
