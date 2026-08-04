@@ -19,7 +19,12 @@ uv run camchar compare runs/<a> runs/<b>  # two runs, or two cameras
 uv run pytest -q                          # 158 tests, no hardware required
 ```
 
-Design and rationale: `../docs/superpowers/specs/2026-08-02-camera-characterization-design.md`
+Design and rationale live in the private `qlabo` repo at
+`docs/superpowers/specs/2026-08-02-camera-characterization-design.md`.
+
+Measured runs are in `runs/`, each with a self-contained `report.html` and
+`primer.html`. Raw frames are not committed (~5 GB); `manifest.json` records
+exactly which frames produced each result.
 
 ## What it measures
 

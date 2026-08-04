@@ -1,0 +1,339 @@
+{
+  "provenance": {
+    "run_id": "Basler_acA1920-40um-22486298-20260803-180134",
+    "started_utc": "2026-08-03T22:01:34+00:00",
+    "host": "xl",
+    "platform": "Linux-7.0.12-arch1-1-x86_64-with-glibc2.44",
+    "python": "3.12.12",
+    "camchar_version": "0.1.0",
+    "git_commit": "86f2b99",
+    "finished_utc": "2026-08-04T01:30:31+00:00"
+  },
+  "capabilities": {
+    "driver": "basler",
+    "model": "Basler acA1920-40um",
+    "serial": "22486298",
+    "resolution": [
+      1920,
+      1200
+    ],
+    "bit_depth": 12,
+    "pixel_format": "Mono12",
+    "available_pixel_formats": [
+      "Mono8",
+      "Mono12",
+      "Mono12p"
+    ],
+    "exposure_limits_us": [
+      40,
+      10000000
+    ],
+    "gain_limits": [
+      0.0,
+      24.0
+    ],
+    "features": {
+      "temperature": true,
+      "tec": false,
+      "binning": true,
+      "roi": true,
+      "black_level": true,
+      "gamma": true,
+      "test_pattern": true,
+      "trigger": true,
+      "chunk_timestamps": true,
+      "polarization": false
+    },
+    "pixel_classes": {
+      "kind": "mono",
+      "n_classes": 1,
+      "period": [
+        1,
+        1
+      ],
+      "classes": [
+        {
+          "name": "mono",
+          "label": "mono",
+          "offset": [
+            0,
+            0
+          ]
+        }
+      ]
+    },
+    "polar_phase": null,
+    "bayer_pattern": null,
+    "notes": []
+  },
+  "bench": {
+    "source": "red LED, DC driven",
+    "wavelength_nm": 630.0,
+    "source_fwhm_nm": 20.0,
+    "diffuser": "diffuser at aperture, Kohler source backed off; mechanical shutter on LED, C-mount cap for dark blocks",
+    "ambient_temperature_c": 22.0,
+    "operator": "x",
+    "notes": ""
+  },
+  "bench_warnings": [],
+  "config": {
+    "profile": "quick",
+    "ptc_levels": 24,
+    "frames_per_level": 2,
+    "dark_frames": 50,
+    "flat_frames": 12,
+    "dark_ramp_points": 5,
+    "max_dark_exposure_s": 2.0,
+    "stability_minutes": 0.0,
+    "stability_period_s": 1.0,
+    "gain_points": 0,
+    "bootstrap_resamples": 120,
+    "seed": 0,
+    "saturation_oversampling": 2.0,
+    "prefer_max_bit_depth": true
+  },
+  "gates": [
+    {
+      "name": "bit alignment",
+      "passed": true,
+      "fatal": false,
+      "detail": "only 8 of 12 declared bits vary. Not an error -- a dark frame at low gain legitimately occupies a small part of the range -- but check this against a bright frame before trusting the effective bit depth",
+      "metrics": {
+        "active_bits": {
+          "value": 8.0,
+          "u": 0.0,
+          "relative_u": 0.0,
+          "unit": "bits",
+          "status": "OK",
+          "reason": "",
+          "terms": [],
+          "budget": [],
+          "meta": {}
+        },
+        "shift": {
+          "value": 0.0,
+          "u": 0.0,
+          "relative_u": null,
+          "unit": "bits",
+          "status": "OK",
+          "reason": "",
+          "terms": [],
+          "budget": [],
+          "meta": {}
+        },
+        "max_code": {
+          "value": 135.0,
+          "u": 0.0,
+          "relative_u": 0.0,
+          "unit": "DN",
+          "status": "OK",
+          "reason": "",
+          "terms": [],
+          "budget": [],
+          "meta": {}
+        }
+      }
+    },
+    {
+      "name": "black level clipping",
+      "passed": true,
+      "fatal": false,
+      "detail": "pedestal at 126.1 DN, 158 sigma of headroom, skew +0.01. The noise distribution is intact",
+      "metrics": {
+        "pixels_at_floor": {
+          "value": 0.0,
+          "u": 0.0,
+          "relative_u": null,
+          "unit": "%",
+          "status": "OK",
+          "reason": "",
+          "terms": [],
+          "budget": [],
+          "meta": {}
+        },
+        "dark_skew": {
+          "value": 0.00639119375992978,
+          "u": 0.0,
+          "relative_u": 0.0,
+          "unit": "",
+          "status": "OK",
+          "reason": "",
+          "terms": [],
+          "budget": [],
+          "meta": {}
+        },
+        "dark_mean": {
+          "value": 126.12024506293403,
+          "u": 0.0,
+          "relative_u": 0.0,
+          "unit": "DN",
+          "status": "OK",
+          "reason": "",
+          "terms": [],
+          "budget": [],
+          "meta": {}
+        },
+        "headroom_sigmas": {
+          "value": 158.06138789246913,
+          "u": 0.0,
+          "relative_u": 0.0,
+          "unit": "sigma",
+          "status": "OK",
+          "reason": "",
+          "terms": [],
+          "budget": [],
+          "meta": {}
+        }
+      }
+    },
+    {
+      "name": "test pattern fidelity",
+      "passed": true,
+      "fatal": false,
+      "detail": "two captures of the sensor's static test pattern are bit-identical across all pixels, so the transport is not altering data. (Self-consistency check: the pattern's absolute values are not predicted, only its invariance.)",
+      "metrics": {}
+    },
+    {
+      "name": "missing ADC codes",
+      "passed": false,
+      "fatal": false,
+      "detail": "2329 of 3965 codes in the occupied range are never produced (about 0 would be expected from counting statistics alone). Missing codes remove part of the noise distribution and make read noise read better than it is",
+      "metrics": {
+        "missing_codes": {
+          "value": 2329.0,
+          "u": 0.0,
+          "relative_u": 0.0,
+          "unit": "codes",
+          "status": "OK",
+          "reason": "",
+          "terms": [],
+          "budget": [],
+          "meta": {}
+        },
+        "occupied_span": {
+          "value": 3965.0,
+          "u": 0.0,
+          "relative_u": 0.0,
+          "unit": "codes",
+          "status": "OK",
+          "reason": "",
+          "terms": [],
+          "budget": [],
+          "meta": {}
+        },
+        "missing_fraction": {
+          "value": 58.738965952080704,
+          "u": 0.0,
+          "relative_u": 0.0,
+          "unit": "%",
+          "status": "OK",
+          "reason": "",
+          "terms": [],
+          "budget": [],
+          "meta": {}
+        }
+      }
+    }
+  ],
+  "blocks_run": [
+    "b_digital",
+    "c_dark",
+    "d_ptc",
+    "h_spatial"
+  ],
+  "blocks_skipped": {},
+  "events": [
+    {
+      "t": 0.0,
+      "message": "acquiring b_digital",
+      "title": "Digital path integrity",
+      "tier": 0
+    },
+    {
+      "t": 3.977,
+      "message": "digital integrity",
+      "verdict": "all digital path integrity checks passed"
+    },
+    {
+      "t": 3.988,
+      "message": "completed b_digital",
+      "seconds": 4.0
+    },
+    {
+      "t": 3.988,
+      "message": "acquiring c_dark",
+      "title": "Dark: read noise, dark current, fixed pattern, defects",
+      "tier": 0
+    },
+    {
+      "t": 28.616,
+      "message": "completed c_dark",
+      "seconds": 24.6
+    },
+    {
+      "t": 28.616,
+      "message": "acquiring d_ptc",
+      "title": "Photon transfer: gain, full well, dynamic range, linearity, PRNU",
+      "tier": 1
+    },
+    {
+      "t": 80.356,
+      "message": "located saturation",
+      "exposure_us": 13000,
+      "plateau_dn": 4095.0,
+      "note": "smallest exposure reaching the saturated level"
+    },
+    {
+      "t": 260.141,
+      "message": "completed d_ptc",
+      "seconds": 231.5
+    },
+    {
+      "t": 260.141,
+      "message": "acquiring h_spatial",
+      "title": "Spatial: uniformity, resolution, defect geometry",
+      "tier": 1
+    },
+    {
+      "t": 262.014,
+      "message": "completed h_spatial",
+      "seconds": 1.9
+    },
+    {
+      "t": 2.202,
+      "message": "digital integrity",
+      "verdict": "all digital path integrity checks passed"
+    },
+    {
+      "t": 2.2,
+      "message": "digital integrity",
+      "verdict": "all digital path integrity checks passed"
+    },
+    {
+      "t": 2.345,
+      "message": "digital integrity",
+      "verdict": "all digital path integrity checks passed"
+    }
+  ],
+  "replays": [
+    {
+      "at": "2026-08-03T22:34:13+00:00",
+      "camchar_version": "0.1.0",
+      "git_commit": "dc04405",
+      "note": "dead-pixel threshold 0.5 -> 0.2"
+    },
+    {
+      "at": "2026-08-04T00:04:55+00:00",
+      "camchar_version": "0.1.0",
+      "git_commit": "77459e3",
+      "note": "linearity decomposition added"
+    },
+    {
+      "at": "2026-08-04T01:30:31+00:00",
+      "camchar_version": "0.1.0",
+      "git_commit": "ddee518",
+      "note": "relative-weighted quadratic fit"
+    }
+  ],
+  "elapsed_s": 54.0
+}

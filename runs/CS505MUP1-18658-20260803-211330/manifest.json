@@ -1,0 +1,365 @@
+{
+  "provenance": {
+    "run_id": "CS505MUP1-18658-20260803-211330",
+    "started_utc": "2026-08-04T01:13:30+00:00",
+    "host": "xl",
+    "platform": "Linux-7.0.12-arch1-1-x86_64-with-glibc2.44",
+    "python": "3.12.12",
+    "camchar_version": "0.1.0",
+    "git_commit": "ddee518",
+    "finished_utc": "2026-08-04T02:08:13+00:00"
+  },
+  "capabilities": {
+    "driver": "thorlabs-kiralux-usb",
+    "model": "CS505MUP1",
+    "serial": "18658",
+    "resolution": [
+      2448,
+      2048
+    ],
+    "bit_depth": 12,
+    "pixel_format": "mono16",
+    "available_pixel_formats": [
+      "mono16"
+    ],
+    "exposure_limits_us": [
+      25,
+      30000000
+    ],
+    "gain_limits": [
+      0.0,
+      48.0
+    ],
+    "features": {
+      "temperature": false,
+      "tec": false,
+      "binning": false,
+      "roi": false,
+      "black_level": false,
+      "gamma": false,
+      "test_pattern": false,
+      "trigger": false,
+      "chunk_timestamps": false,
+      "polarization": true
+    },
+    "pixel_classes": {
+      "kind": "dofp",
+      "n_classes": 4,
+      "period": [
+        2,
+        2
+      ],
+      "classes": [
+        {
+          "name": "pol0",
+          "label": "0 deg",
+          "offset": [
+            1,
+            1
+          ]
+        },
+        {
+          "name": "pol45",
+          "label": "45 deg",
+          "offset": [
+            0,
+            1
+          ]
+        },
+        {
+          "name": "pol90",
+          "label": "90 deg",
+          "offset": [
+            0,
+            0
+          ]
+        },
+        {
+          "name": "pol135",
+          "label": "135 deg",
+          "offset": [
+            1,
+            0
+          ]
+        }
+      ]
+    },
+    "polar_phase": 90,
+    "bayer_pattern": null,
+    "notes": [
+      "the camera is delivering mono16 (12-bit) but supports mono16 (16-bit). Characterizing at the shallower depth throws away 4 bits: read noise may fall below one quantization step and become unmeasurable, and dynamic range is capped by the converter rather than by the sensor"
+    ]
+  },
+  "bench": {
+    "source": "red LED, DC driven",
+    "wavelength_nm": 630.0,
+    "source_fwhm_nm": 20.0,
+    "diffuser": "diffuser at aperture; mechanical shutter on LED, cap for dark blocks",
+    "ambient_temperature_c": 22.0,
+    "operator": "x",
+    "notes": ""
+  },
+  "bench_warnings": [],
+  "config": {
+    "profile": "quick",
+    "ptc_levels": 24,
+    "frames_per_level": 2,
+    "dark_frames": 50,
+    "flat_frames": 12,
+    "dark_ramp_points": 5,
+    "max_dark_exposure_s": 2.0,
+    "stability_minutes": 0.0,
+    "stability_period_s": 1.0,
+    "gain_points": 0,
+    "bootstrap_resamples": 120,
+    "seed": 0,
+    "saturation_oversampling": 2.0,
+    "prefer_max_bit_depth": true
+  },
+  "gates": [
+    {
+      "name": "bit alignment",
+      "passed": true,
+      "fatal": false,
+      "detail": "only 8 of 12 declared bits vary. Not an error -- a dark frame at low gain legitimately occupies a small part of the range -- but check this against a bright frame before trusting the effective bit depth",
+      "metrics": {
+        "active_bits": {
+          "value": 8.0,
+          "u": 0.0,
+          "relative_u": 0.0,
+          "unit": "bits",
+          "status": "OK",
+          "reason": "",
+          "terms": [],
+          "budget": [],
+          "meta": {}
+        },
+        "shift": {
+          "value": 0.0,
+          "u": 0.0,
+          "relative_u": null,
+          "unit": "bits",
+          "status": "OK",
+          "reason": "",
+          "terms": [],
+          "budget": [],
+          "meta": {}
+        },
+        "max_code": {
+          "value": 148.0,
+          "u": 0.0,
+          "relative_u": 0.0,
+          "unit": "DN",
+          "status": "OK",
+          "reason": "",
+          "terms": [],
+          "budget": [],
+          "meta": {}
+        }
+      }
+    },
+    {
+      "name": "black level clipping",
+      "passed": true,
+      "fatal": false,
+      "detail": "pedestal at 5.4 DN, 6 sigma of headroom, skew +0.91. The noise distribution is intact",
+      "metrics": {
+        "pixels_at_floor": {
+          "value": 0.0,
+          "u": 0.0,
+          "relative_u": null,
+          "unit": "%",
+          "status": "OK",
+          "reason": "",
+          "terms": [],
+          "budget": [],
+          "meta": {}
+        },
+        "dark_skew": {
+          "value": 0.9104993467643725,
+          "u": 0.0,
+          "relative_u": 0.0,
+          "unit": "",
+          "status": "OK",
+          "reason": "",
+          "terms": [],
+          "budget": [],
+          "meta": {}
+        },
+        "dark_mean": {
+          "value": 5.3949920305239605,
+          "u": 0.0,
+          "relative_u": 0.0,
+          "unit": "DN",
+          "status": "OK",
+          "reason": "",
+          "terms": [],
+          "budget": [],
+          "meta": {}
+        },
+        "headroom_sigmas": {
+          "value": 6.3720871649982325,
+          "u": 0.0,
+          "relative_u": 0.0,
+          "unit": "sigma",
+          "status": "OK",
+          "reason": "",
+          "terms": [],
+          "budget": [],
+          "meta": {}
+        }
+      }
+    },
+    {
+      "name": "missing ADC codes",
+      "passed": false,
+      "fatal": false,
+      "detail": "1157 of 4094 codes in the occupied range are never produced (about 0 would be expected from counting statistics alone). Missing codes remove part of the noise distribution and make read noise read better than it is",
+      "metrics": {
+        "missing_codes": {
+          "value": 1157.0,
+          "u": 0.0,
+          "relative_u": 0.0,
+          "unit": "codes",
+          "status": "OK",
+          "reason": "",
+          "terms": [],
+          "budget": [],
+          "meta": {}
+        },
+        "occupied_span": {
+          "value": 4094.0,
+          "u": 0.0,
+          "relative_u": 0.0,
+          "unit": "codes",
+          "status": "OK",
+          "reason": "",
+          "terms": [],
+          "budget": [],
+          "meta": {}
+        },
+        "missing_fraction": {
+          "value": 28.26086956521739,
+          "u": 0.0,
+          "relative_u": 0.0,
+          "unit": "%",
+          "status": "OK",
+          "reason": "",
+          "terms": [],
+          "budget": [],
+          "meta": {}
+        }
+      }
+    }
+  ],
+  "blocks_run": [
+    "b_digital",
+    "c_dark",
+    "d_ptc",
+    "h_spatial"
+  ],
+  "blocks_skipped": {},
+  "events": [
+    {
+      "t": 0.0,
+      "message": "capability warning",
+      "note": "the camera is delivering mono16 (12-bit) but supports mono16 (16-bit). Characterizing at the shallower depth throws away 4 bits: read noise may fall below one quantization step and become unmeasurable, and dynamic range is capped by the converter rather than by the sensor"
+    },
+    {
+      "t": 0.0,
+      "message": "acquiring b_digital",
+      "title": "Digital path integrity",
+      "tier": 0
+    },
+    {
+      "t": 28.948,
+      "message": "no test pattern available",
+      "note": "camera exposes no test pattern; the digital chain is checked by bit alignment and code coverage only"
+    },
+    {
+      "t": 28.948,
+      "message": "digital integrity",
+      "verdict": "all digital path integrity checks passed"
+    },
+    {
+      "t": 28.972,
+      "message": "completed b_digital",
+      "seconds": 29.0
+    },
+    {
+      "t": 28.972,
+      "message": "acquiring c_dark",
+      "title": "Dark: read noise, dark current, fixed pattern, defects",
+      "tier": 0
+    },
+    {
+      "t": 86.622,
+      "message": "completed c_dark",
+      "seconds": 57.6
+    },
+    {
+      "t": 86.622,
+      "message": "acquiring d_ptc",
+      "title": "Photon transfer: gain, full well, dynamic range, linearity, PRNU",
+      "tier": 1
+    },
+    {
+      "t": 158.727,
+      "message": "located saturation",
+      "exposure_us": 50000,
+      "plateau_dn": 3996.3,
+      "note": "smallest exposure reaching the saturated level"
+    },
+    {
+      "t": 434.611,
+      "message": "completed d_ptc",
+      "seconds": 348.0
+    },
+    {
+      "t": 434.611,
+      "message": "acquiring h_spatial",
+      "title": "Spatial: uniformity, resolution, defect geometry",
+      "tier": 1
+    },
+    {
+      "t": 439.779,
+      "message": "completed h_spatial",
+      "seconds": 5.2
+    },
+    {
+      "t": 4.94,
+      "message": "no test pattern available",
+      "note": "camera exposes no test pattern; the digital chain is checked by bit alignment and code coverage only"
+    },
+    {
+      "t": 4.941,
+      "message": "digital integrity",
+      "verdict": "all digital path integrity checks passed"
+    },
+    {
+      "t": 5.357,
+      "message": "no test pattern available",
+      "note": "camera exposes no test pattern; the digital chain is checked by bit alignment and code coverage only"
+    },
+    {
+      "t": 5.357,
+      "message": "digital integrity",
+      "verdict": "all digital path integrity checks passed"
+    }
+  ],
+  "replays": [
+    {
+      "at": "2026-08-04T01:32:31+00:00",
+      "camchar_version": "0.1.0",
+      "git_commit": "ddee518",
+      "note": "relative-weighted quadratic fit"
+    },
+    {
+      "at": "2026-08-04T02:08:13+00:00",
+      "camchar_version": "0.1.0",
+      "git_commit": "e1b1f42",
+      "note": "corrected cross-class wording"
+    }
+  ],
+  "elapsed_s": 123.7
+}

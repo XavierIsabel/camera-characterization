@@ -1,0 +1,1445 @@
+{
+  "bit_alignment_active_bits": {
+    "value": 8.0,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "bits",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {}
+  },
+  "bit_alignment_max_code": {
+    "value": 148.0,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "DN",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {}
+  },
+  "bit_alignment_shift": {
+    "value": 0.0,
+    "u": 0.0,
+    "relative_u": null,
+    "unit": "bits",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {}
+  },
+  "black_level_clipping_dark_mean": {
+    "value": 5.3949920305239605,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "DN",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {}
+  },
+  "black_level_clipping_dark_skew": {
+    "value": 0.9104993467643725,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {}
+  },
+  "black_level_clipping_headroom_sigmas": {
+    "value": 6.3720871649982325,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "sigma",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {}
+  },
+  "black_level_clipping_pixels_at_floor": {
+    "value": 0.0,
+    "u": 0.0,
+    "relative_u": null,
+    "unit": "%",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {}
+  },
+  "dark_current_e_per_s": {
+    "value": 0.7582991088303276,
+    "u": 0.004204277379687828,
+    "relative_u": 0.0055443522624903305,
+    "unit": "e-/s",
+    "status": "DEGRADED",
+    "reason": "no sensor temperature was recorded with the dark ramp. Dark current roughly doubles every 6-8 C, so an untagged figure is ambiguous by a large factor",
+    "terms": [
+      {
+        "name": "ramp fit",
+        "contribution": 0.0021506240336642045,
+        "kind": "A",
+        "note": "slope standard error"
+      },
+      {
+        "name": "system gain K",
+        "contribution": 0.0036125841929539383,
+        "kind": "A",
+        "note": "K propagated through I_d = slope / K"
+      }
+    ],
+    "budget": [
+      {
+        "name": "system gain K",
+        "variance_fraction": 0.7383346194780256,
+        "kind": "A",
+        "note": "K propagated through I_d = slope / K"
+      },
+      {
+        "name": "ramp fit",
+        "variance_fraction": 0.2616653805219745,
+        "kind": "A",
+        "note": "slope standard error"
+      }
+    ],
+    "meta": {
+      "temperature_c": null
+    }
+  },
+  "dark_offset_dn": {
+    "value": 5.39491141923892,
+    "u": 5.153662573193555e-05,
+    "relative_u": 9.552821488069217e-06,
+    "unit": "DN",
+    "status": "OK",
+    "reason": "",
+    "terms": [
+      {
+        "name": "mean of N samples",
+        "contribution": 5.153662573193555e-05,
+        "kind": "A",
+        "note": "50 frames x 5013504 px"
+      }
+    ],
+    "budget": [
+      {
+        "name": "mean of N samples",
+        "variance_fraction": 1.0,
+        "kind": "A",
+        "note": "50 frames x 5013504 px"
+      }
+    ],
+    "meta": {
+      "n_frames": 50
+    }
+  },
+  "dark_shot_crossover_e": {
+    "value": 0.01934421026626166,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "e-",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {
+      "note": "dark charge collected in 0.02551 s"
+    }
+  },
+  "dark_signal_slope_dn_per_s": {
+    "value": 0.2894538268706417,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "DN/s",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {
+      "temperature_c": null,
+      "slope_u": 0.0008209245526666813
+    }
+  },
+  "dead_clustered": {
+    "value": 0.0,
+    "u": 0.0,
+    "relative_u": null,
+    "unit": "px",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {
+      "note": "in groups of 2+; local interpolation cannot recover these"
+    }
+  },
+  "dead_full_columns": {
+    "value": 0.0,
+    "u": 0.0,
+    "relative_u": null,
+    "unit": "cols",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {}
+  },
+  "dead_full_rows": {
+    "value": 0.0,
+    "u": 0.0,
+    "relative_u": null,
+    "unit": "rows",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {}
+  },
+  "dead_isolated": {
+    "value": 0.0,
+    "u": 0.0,
+    "relative_u": null,
+    "unit": "px",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {
+      "note": "no defective neighbour, so interpolation recovers them"
+    }
+  },
+  "dead_largest_cluster": {
+    "value": 0.0,
+    "u": 0.0,
+    "relative_u": null,
+    "unit": "px",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {}
+  },
+  "dead_pixel_count": {
+    "value": 0.0,
+    "u": 0.0,
+    "relative_u": null,
+    "unit": "px",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {}
+  },
+  "dead_pixel_fraction": {
+    "value": 0.0,
+    "u": 0.0,
+    "relative_u": null,
+    "unit": "%",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {
+      "note": "at 0.2 robust sigma"
+    }
+  },
+  "digital_integrity": {
+    "value": 1.0,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {
+      "note": "all digital path integrity checks passed"
+    }
+  },
+  "dsnu_cross_class_pct": {
+    "value": 0.36827612102078716,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "%",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {
+      "note": "spread of per-class dark offsets; a mosaic property, not a defect"
+    }
+  },
+  "dsnu_e": {
+    "value": 0.5892161941105469,
+    "u": 0.002831624461959387,
+    "relative_u": 0.004805747856665539,
+    "unit": "e-",
+    "status": "OK",
+    "reason": "",
+    "terms": [
+      {
+        "name": "spatial sample",
+        "contribution": 0.00037215097637646825,
+        "kind": "A",
+        "note": "1253376 pixels in this class"
+      },
+      {
+        "name": "system gain K",
+        "contribution": 0.0028070626541544866,
+        "kind": "A",
+        "note": "K's uncertainty, propagated through sigma_e = sigma_DN / K"
+      }
+    ],
+    "budget": [
+      {
+        "name": "system gain K",
+        "variance_fraction": 0.9827270301666615,
+        "kind": "A",
+        "note": "K's uncertainty, propagated through sigma_e = sigma_DN / K"
+      },
+      {
+        "name": "spatial sample",
+        "variance_fraction": 0.017272969833338547,
+        "kind": "A",
+        "note": "1253376 pixels in this class"
+      }
+    ],
+    "meta": {
+      "label": "DSNU",
+      "variance_dn2": 0.0505855934601894,
+      "temporal_residue_dn2": 0.013315985904452926
+    }
+  },
+  "dynamic_range": {
+    "value": 5345.094085014343,
+    "u": 39.56604992668088,
+    "relative_u": 0.007402311221725615,
+    "unit": "x",
+    "status": "DEGRADED",
+    "reason": "only 88/120 bootstrap resamples produced a finite result",
+    "terms": [
+      {
+        "name": "statistical (bootstrap)",
+        "contribution": 39.56604992668088,
+        "kind": "A",
+        "note": "spread over 88 resamples"
+      }
+    ],
+    "budget": [
+      {
+        "name": "statistical (bootstrap)",
+        "variance_fraction": 1.0,
+        "kind": "A",
+        "note": "spread over 88 resamples"
+      }
+    ],
+    "meta": {
+      "fit_points": 13,
+      "saturation_index": 18
+    }
+  },
+  "dynamic_range_db": {
+    "value": 74.55910708235689,
+    "u": 0.06433748354282048,
+    "relative_u": 0.0008629057677924475,
+    "unit": "dB",
+    "status": "DEGRADED",
+    "reason": "only 88/120 bootstrap resamples produced a finite result",
+    "terms": [
+      {
+        "name": "statistical (bootstrap)",
+        "contribution": 0.06433748354282048,
+        "kind": "A",
+        "note": "spread over 88 resamples"
+      }
+    ],
+    "budget": [
+      {
+        "name": "statistical (bootstrap)",
+        "variance_fraction": 1.0,
+        "kind": "A",
+        "note": "spread over 88 resamples"
+      }
+    ],
+    "meta": {
+      "fit_points": 13,
+      "saturation_index": 18
+    }
+  },
+  "field_uniformity_pct": {
+    "value": 3.6486708029114543,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "%",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {
+      "note": "smooth response variation across the frame. This is the camera and the lamp together -- with a bare sensor and a diffuse source most of it is the source, which is why the fitted profile is shown alongside"
+    }
+  },
+  "fpn_column_dn": {
+    "value": 0.053944928319768944,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "DN",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {
+      "note": "4.5% of fixed-pattern variance; per-column amplifier and ADC mismatch, removable by a column calibration"
+    }
+  },
+  "fpn_pixel_dn": {
+    "value": 0.24551881286340171,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "DN",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {
+      "note": "93.9% of fixed-pattern variance; genuine pixel-to-pixel variation, irreducible without a per-pixel map"
+    }
+  },
+  "fpn_row_dn": {
+    "value": 0.031776368211355814,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "DN",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {
+      "note": "1.6% of fixed-pattern variance; readout/timing"
+    }
+  },
+  "fpn_snr_ceiling": {
+    "value": 145.75450478322813,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "x",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {
+      "note": "the highest SNR a flat scene can reach once PRNU dominates. Independent of brightness, exposure and frame averaging; only flat-fielding raises it"
+    }
+  },
+  "fpn_total_dn": {
+    "value": 0.2533757690427061,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "DN",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {}
+  },
+  "full_well_e": {
+    "value": 10686.903295856258,
+    "u": 54.009344542742554,
+    "relative_u": 0.005053788085055859,
+    "unit": "e-",
+    "status": "DEGRADED",
+    "reason": "only 88/120 bootstrap resamples produced a finite result",
+    "terms": [
+      {
+        "name": "statistical (bootstrap)",
+        "contribution": 54.009344542742554,
+        "kind": "A",
+        "note": "spread over 88 resamples"
+      }
+    ],
+    "budget": [
+      {
+        "name": "statistical (bootstrap)",
+        "variance_fraction": 1.0,
+        "kind": "A",
+        "note": "spread over 88 resamples"
+      }
+    ],
+    "meta": {
+      "fit_points": 13,
+      "saturation_index": 18
+    }
+  },
+  "hot_clustered": {
+    "value": 10.0,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "px",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {
+      "note": "in groups of 2+; local interpolation cannot recover these"
+    }
+  },
+  "hot_full_columns": {
+    "value": 0.0,
+    "u": 0.0,
+    "relative_u": null,
+    "unit": "cols",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {}
+  },
+  "hot_full_rows": {
+    "value": 0.0,
+    "u": 0.0,
+    "relative_u": null,
+    "unit": "rows",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {}
+  },
+  "hot_isolated": {
+    "value": 1561.0,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "px",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {
+      "note": "no defective neighbour, so interpolation recovers them"
+    }
+  },
+  "hot_largest_cluster": {
+    "value": 2.0,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "px",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {}
+  },
+  "hot_pixel_count": {
+    "value": 1571.0,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "px",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {}
+  },
+  "hot_pixel_fraction": {
+    "value": 0.03133536943423203,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "%",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {
+      "note": "at 6.0 robust sigma"
+    }
+  },
+  "illumination_uniformity_pct": {
+    "value": 1.7403767130069414,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "%",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {
+      "note": "peak-to-peak illumination variation across the analysis region. EMVA 1288 asks for under 3%; above that, full well and dynamic range are biased low"
+    }
+  },
+  "linearity_compression_pct": {
+    "value": 0.9594700185617144,
+    "u": 0.8098582892734644,
+    "relative_u": 0.8440683644158842,
+    "unit": "%",
+    "status": "DEGRADED",
+    "reason": "only 88/120 bootstrap resamples produced a finite result",
+    "terms": [
+      {
+        "name": "statistical (bootstrap)",
+        "contribution": 0.8003048129543345,
+        "kind": "A",
+        "note": "spread over 88 resamples"
+      },
+      {
+        "name": "source drift (measured)",
+        "contribution": 0.12402683204480378,
+        "kind": "B",
+        "note": "lamp changed by +0.12% between the first sweep point and its revisit at the end"
+      }
+    ],
+    "budget": [
+      {
+        "name": "statistical (bootstrap)",
+        "variance_fraction": 0.9765461988759457,
+        "kind": "A",
+        "note": "spread over 88 resamples"
+      },
+      {
+        "name": "source drift (measured)",
+        "variance_fraction": 0.023453801124054287,
+        "kind": "B",
+        "note": "lamp changed by +0.12% between the first sweep point and its revisit at the end"
+      }
+    ],
+    "meta": {
+      "fit_points": 13,
+      "saturation_index": 18
+    }
+  },
+  "linearity_error_max_pct": {
+    "value": 0.6883526870579433,
+    "u": 0.48673596943076325,
+    "relative_u": 0.7071025922933477,
+    "unit": "%",
+    "status": "DEGRADED",
+    "reason": "only 88/120 bootstrap resamples produced a finite result",
+    "terms": [
+      {
+        "name": "statistical (bootstrap)",
+        "contribution": 0.47066893765218343,
+        "kind": "A",
+        "note": "spread over 88 resamples"
+      },
+      {
+        "name": "source drift (measured)",
+        "contribution": 0.12402683204480378,
+        "kind": "B",
+        "note": "lamp changed by +0.12% between the first sweep point and its revisit at the end"
+      }
+    ],
+    "budget": [
+      {
+        "name": "statistical (bootstrap)",
+        "variance_fraction": 0.9350701471247524,
+        "kind": "A",
+        "note": "spread over 88 resamples"
+      },
+      {
+        "name": "source drift (measured)",
+        "variance_fraction": 0.06492985287524757,
+        "kind": "B",
+        "note": "lamp changed by +0.12% between the first sweep point and its revisit at the end"
+      }
+    ],
+    "meta": {
+      "fit_points": 13,
+      "saturation_index": 18
+    }
+  },
+  "linearity_error_min_pct": {
+    "value": -0.4397418785829108,
+    "u": 0.20513471111407705,
+    "relative_u": 0.4664889133942245,
+    "unit": "%",
+    "status": "DEGRADED",
+    "reason": "only 88/120 bootstrap resamples produced a finite result",
+    "terms": [
+      {
+        "name": "statistical (bootstrap)",
+        "contribution": 0.16339398592599996,
+        "kind": "A",
+        "note": "spread over 88 resamples"
+      },
+      {
+        "name": "source drift (measured)",
+        "contribution": 0.12402683204480378,
+        "kind": "B",
+        "note": "lamp changed by +0.12% between the first sweep point and its revisit at the end"
+      }
+    ],
+    "budget": [
+      {
+        "name": "statistical (bootstrap)",
+        "variance_fraction": 0.6344447769362822,
+        "kind": "A",
+        "note": "spread over 88 resamples"
+      },
+      {
+        "name": "source drift (measured)",
+        "variance_fraction": 0.36555522306371774,
+        "kind": "B",
+        "note": "lamp changed by +0.12% between the first sweep point and its revisit at the end"
+      }
+    ],
+    "meta": {
+      "fit_points": 13,
+      "saturation_index": 18
+    }
+  },
+  "linearity_range_1pct_frac": {
+    "value": 0.9308628472385526,
+    "u": 0.2496755460083486,
+    "relative_u": 0.2682194769605668,
+    "unit": "",
+    "status": "DEGRADED",
+    "reason": "only 88/120 bootstrap resamples produced a finite result",
+    "terms": [
+      {
+        "name": "statistical (bootstrap)",
+        "contribution": 0.2496755460083486,
+        "kind": "A",
+        "note": "spread over 88 resamples"
+      }
+    ],
+    "budget": [
+      {
+        "name": "statistical (bootstrap)",
+        "variance_fraction": 1.0,
+        "kind": "A",
+        "note": "spread over 88 resamples"
+      }
+    ],
+    "meta": {
+      "fit_points": 13,
+      "saturation_index": 18
+    }
+  },
+  "linearity_residual_quadratic_pct": {
+    "value": 0.3447965872552328,
+    "u": 0.15411006809477926,
+    "relative_u": 0.446959377764086,
+    "unit": "%",
+    "status": "DEGRADED",
+    "reason": "only 88/120 bootstrap resamples produced a finite result",
+    "terms": [
+      {
+        "name": "statistical (bootstrap)",
+        "contribution": 0.09147271735937189,
+        "kind": "A",
+        "note": "spread over 88 resamples"
+      },
+      {
+        "name": "source drift (measured)",
+        "contribution": 0.12402683204480378,
+        "kind": "B",
+        "note": "lamp changed by +0.12% between the first sweep point and its revisit at the end"
+      }
+    ],
+    "budget": [
+      {
+        "name": "source drift (measured)",
+        "variance_fraction": 0.6476931098635186,
+        "kind": "B",
+        "note": "lamp changed by +0.12% between the first sweep point and its revisit at the end"
+      },
+      {
+        "name": "statistical (bootstrap)",
+        "variance_fraction": 0.35230689013648153,
+        "kind": "A",
+        "note": "spread over 88 resamples"
+      }
+    ],
+    "meta": {
+      "fit_points": 13,
+      "saturation_index": 18
+    }
+  },
+  "missing_ADC_codes_missing_codes": {
+    "value": 1157.0,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "codes",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {}
+  },
+  "missing_ADC_codes_missing_fraction": {
+    "value": 28.26086956521739,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "%",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {}
+  },
+  "missing_ADC_codes_occupied_span": {
+    "value": 4094.0,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "codes",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {}
+  },
+  "mtf50_cycles_per_pixel": {
+    "value": null,
+    "u": null,
+    "relative_u": null,
+    "unit": "cy/px",
+    "status": "NOT_MEASURED",
+    "reason": "resolution needs a slanted-edge target in front of the camera: a printed black-to-white edge tilted about 5 degrees, filling part of the frame. Capture one and pass it with --edge-frame. Without it, MTF and effective resolution cannot be measured -- pixel count alone does not determine what a camera resolves",
+    "terms": [],
+    "budget": [],
+    "meta": {}
+  },
+  "mtf50_lp_mm": {
+    "value": null,
+    "u": null,
+    "relative_u": null,
+    "unit": "cy/px",
+    "status": "NOT_MEASURED",
+    "reason": "resolution needs a slanted-edge target in front of the camera: a printed black-to-white edge tilted about 5 degrees, filling part of the frame. Capture one and pass it with --edge-frame. Without it, MTF and effective resolution cannot be measured -- pixel count alone does not determine what a camera resolves",
+    "terms": [],
+    "budget": [],
+    "meta": {}
+  },
+  "mtf_at_nyquist": {
+    "value": null,
+    "u": null,
+    "relative_u": null,
+    "unit": "cy/px",
+    "status": "NOT_MEASURED",
+    "reason": "resolution needs a slanted-edge target in front of the camera: a printed black-to-white edge tilted about 5 degrees, filling part of the frame. Capture one and pass it with --edge-frame. Without it, MTF and effective resolution cannot be measured -- pixel count alone does not determine what a camera resolves",
+    "terms": [],
+    "budget": [],
+    "meta": {}
+  },
+  "noisy_clustered": {
+    "value": 26874.0,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "px",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {
+      "note": "in groups of 2+; local interpolation cannot recover these"
+    }
+  },
+  "noisy_full_columns": {
+    "value": 0.0,
+    "u": 0.0,
+    "relative_u": null,
+    "unit": "cols",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {}
+  },
+  "noisy_full_rows": {
+    "value": 0.0,
+    "u": 0.0,
+    "relative_u": null,
+    "unit": "rows",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {}
+  },
+  "noisy_isolated": {
+    "value": 8382.0,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "px",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {
+      "note": "no defective neighbour, so interpolation recovers them"
+    }
+  },
+  "noisy_largest_cluster": {
+    "value": 10.0,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "px",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {}
+  },
+  "noisy_pixel_count": {
+    "value": 35256.0,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "px",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {}
+  },
+  "noisy_pixel_fraction": {
+    "value": 0.7032207414215687,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "%",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {
+      "note": "at 6.0 robust sigma"
+    }
+  },
+  "nyquist_lp_mm": {
+    "value": 144.92753623188406,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "lp/mm",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {
+      "note": "a 3.45 um pixel grid cannot represent detail finer than this, whatever the optics. Everything above it aliases rather than resolves"
+    }
+  },
+  "pixel_pitch_um": {
+    "value": 3.45,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "um",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {}
+  },
+  "prnu_cross_class_pct": {
+    "value": 4.370757700939257,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "%",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {
+      "note": "spread of per-class mean response. On a polarization sensor this is the analyzer transmission mismatch AND any polarization in the illumination, which a single measurement cannot separate -- rotate the camera about its optical axis and re-measure to split them. Only the camera term belongs in a calibration"
+    }
+  },
+  "prnu_naive_across_classes_pct": {
+    "value": 3.9655895015927567,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "%",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {
+      "note": "PRNU computed ignoring pixel classes -- shown only to make the mosaic's contribution visible. Not a property of the sensor's pixel-to-pixel response"
+    }
+  },
+  "prnu_pct": {
+    "value": 0.6860851412361076,
+    "u": 0.0004333337368193598,
+    "relative_u": 0.000631603442159715,
+    "unit": "%",
+    "status": "OK",
+    "reason": "",
+    "terms": [
+      {
+        "name": "spatial sample",
+        "contribution": 0.0004333337368193598,
+        "kind": "A",
+        "note": "1253376 pixels"
+      }
+    ],
+    "budget": [
+      {
+        "name": "spatial sample",
+        "variance_fraction": 1.0,
+        "kind": "A",
+        "note": "1253376 pixels"
+      }
+    ],
+    "meta": {
+      "label": "PRNU",
+      "n_pixels": 1253376
+    }
+  },
+  "prnu_uncorrected_pct": {
+    "value": 1.1037450511341047,
+    "u": 0.0006971291735630512,
+    "relative_u": 0.000631603442159715,
+    "unit": "%",
+    "status": "OK",
+    "reason": "",
+    "terms": [
+      {
+        "name": "spatial sample",
+        "contribution": 0.0006971291735630512,
+        "kind": "A",
+        "note": "1253376 pixels"
+      }
+    ],
+    "budget": [
+      {
+        "name": "spatial sample",
+        "variance_fraction": 1.0,
+        "kind": "A",
+        "note": "1253376 pixels"
+      }
+    ],
+    "meta": {
+      "label": "PRNU",
+      "n_pixels": 1253376
+    }
+  },
+  "ptc_intercept_dn2": {
+    "value": 2.7838927669567064,
+    "u": 1.9769774114458873,
+    "relative_u": 0.7101485498692818,
+    "unit": "DN^2",
+    "status": "DEGRADED",
+    "reason": "only 88/120 bootstrap resamples produced a finite result",
+    "terms": [
+      {
+        "name": "statistical (bootstrap)",
+        "contribution": 1.9769774114458873,
+        "kind": "A",
+        "note": "spread over 88 resamples"
+      }
+    ],
+    "budget": [
+      {
+        "name": "statistical (bootstrap)",
+        "variance_fraction": 1.0,
+        "kind": "A",
+        "note": "spread over 88 resamples"
+      }
+    ],
+    "meta": {
+      "fit_points": 13,
+      "saturation_index": 18
+    }
+  },
+  "read_noise_dn": {
+    "value": 0.7631945766901865,
+    "u": 0.005459616269571517,
+    "relative_u": 0.007153636092710089,
+    "unit": "DN",
+    "status": "OK",
+    "reason": "",
+    "terms": [
+      {
+        "name": "temporal statistic",
+        "contribution": 3.443115209856659e-05,
+        "kind": "A",
+        "note": "50 frames x 5013504 px"
+      },
+      {
+        "name": "quantization model",
+        "contribution": 0.0054595076982027575,
+        "kind": "B",
+        "note": "residual uncertainty after subtracting the 1/12 DN^2 rounding variance"
+      }
+    ],
+    "budget": [
+      {
+        "name": "quantization model",
+        "variance_fraction": 0.999960227868092,
+        "kind": "B",
+        "note": "residual uncertainty after subtracting the 1/12 DN^2 rounding variance"
+      },
+      {
+        "name": "temporal statistic",
+        "variance_fraction": 3.977213190789646e-05,
+        "kind": "A",
+        "note": "50 frames x 5013504 px"
+      }
+    ],
+    "meta": {
+      "n_frames": 50,
+      "measured_variance_dn2": 0.6657992952226464
+    }
+  },
+  "read_noise_e": {
+    "value": 1.9993854412812604,
+    "u": 0.017184342632992716,
+    "relative_u": 0.008594812324921463,
+    "unit": "e-",
+    "status": "DEGRADED",
+    "reason": "only 88/120 bootstrap resamples produced a finite result",
+    "terms": [
+      {
+        "name": "read noise in DN",
+        "contribution": 0.014302875855988714,
+        "kind": "A",
+        "note": "temporal statistic"
+      },
+      {
+        "name": "system gain K",
+        "contribution": 0.00952519679462142,
+        "kind": "A",
+        "note": "K's own uncertainty, propagated through sigma_e = sigma_DN / K"
+      }
+    ],
+    "budget": [
+      {
+        "name": "read noise in DN",
+        "variance_fraction": 0.6927569500875352,
+        "kind": "A",
+        "note": "temporal statistic"
+      },
+      {
+        "name": "system gain K",
+        "variance_fraction": 0.3072430499124648,
+        "kind": "A",
+        "note": "K's own uncertainty, propagated through sigma_e = sigma_DN / K"
+      }
+    ],
+    "meta": {}
+  },
+  "read_noise_excess_kurtosis": {
+    "value": 95.50035780818301,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {
+      "note": "0 for a Gaussian population; positive means heavy tails"
+    }
+  },
+  "read_noise_p999_dn": {
+    "value": 2.4327694808466296,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "DN",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {
+      "note": "1 pixel in 1000 is at least this noisy"
+    }
+  },
+  "read_noise_rms_dn": {
+    "value": 0.8159652536858701,
+    "u": 0.0002491530696822253,
+    "relative_u": 0.00030534764630816516,
+    "unit": "DN",
+    "status": "OK",
+    "reason": "",
+    "terms": [
+      {
+        "name": "rms over pixels",
+        "contribution": 0.0002491530696822253,
+        "kind": "A",
+        "note": "5013504 pixels"
+      }
+    ],
+    "budget": [
+      {
+        "name": "rms over pixels",
+        "variance_fraction": 1.0,
+        "kind": "A",
+        "note": "5013504 pixels"
+      }
+    ],
+    "meta": {
+      "note": "quadrature mean; pulled upward by the tail"
+    }
+  },
+  "read_noise_typical_dn": {
+    "value": 0.7889543583705189,
+    "u": 0.0002491530696822253,
+    "relative_u": 0.00031580162659449417,
+    "unit": "DN",
+    "status": "DEGRADED",
+    "reason": "the per-pixel noise distribution has excess kurtosis 95.5, so it is not a single Gaussian population. A subpopulation of pixels (random telegraph signal is the usual cause) is noisier than this figure suggests; read it together with the 99.9th percentile",
+    "terms": [
+      {
+        "name": "median over pixels",
+        "contribution": 0.0002491530696822253,
+        "kind": "A",
+        "note": "5013504 pixels"
+      }
+    ],
+    "budget": [
+      {
+        "name": "median over pixels",
+        "variance_fraction": 1.0,
+        "kind": "A",
+        "note": "5013504 pixels"
+      }
+    ],
+    "meta": {
+      "note": "median per-pixel temporal sigma; the quiet majority"
+    }
+  },
+  "read_shot_crossover_e": {
+    "value": 3.9975421428074602,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "e-",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {
+      "note": "below this the read noise dominates; more light helps enormously and nothing else does"
+    }
+  },
+  "saturation_dn": {
+    "value": 4079.346817581742,
+    "u": 9.012664114353305,
+    "relative_u": 0.0022093400040195795,
+    "unit": "DN",
+    "status": "DEGRADED",
+    "reason": "only 88/120 bootstrap resamples produced a finite result",
+    "terms": [
+      {
+        "name": "statistical (bootstrap)",
+        "contribution": 9.012664114353305,
+        "kind": "A",
+        "note": "spread over 88 resamples"
+      }
+    ],
+    "budget": [
+      {
+        "name": "statistical (bootstrap)",
+        "variance_fraction": 1.0,
+        "kind": "A",
+        "note": "spread over 88 resamples"
+      }
+    ],
+    "meta": {
+      "fit_points": 13,
+      "saturation_index": 18
+    }
+  },
+  "saturation_knee_dn": {
+    "value": 402.96317892089746,
+    "u": 151.22591365237352,
+    "relative_u": 0.3752846948878659,
+    "unit": "DN",
+    "status": "DEGRADED",
+    "reason": "only 88/120 bootstrap resamples produced a finite result",
+    "terms": [
+      {
+        "name": "statistical (bootstrap)",
+        "contribution": 151.22591365237352,
+        "kind": "A",
+        "note": "spread over 88 resamples"
+      }
+    ],
+    "budget": [
+      {
+        "name": "statistical (bootstrap)",
+        "variance_fraction": 1.0,
+        "kind": "A",
+        "note": "spread over 88 resamples"
+      }
+    ],
+    "meta": {
+      "fit_points": 13,
+      "saturation_index": 18
+    }
+  },
+  "sensitivity_threshold_e": {
+    "value": 4.560342049948085,
+    "u": 0.032098073089277826,
+    "relative_u": 0.007038523149736812,
+    "unit": "e-",
+    "status": "DEGRADED",
+    "reason": "only 88/120 bootstrap resamples produced a finite result",
+    "terms": [
+      {
+        "name": "statistical (bootstrap)",
+        "contribution": 0.032098073089277826,
+        "kind": "A",
+        "note": "spread over 88 resamples"
+      }
+    ],
+    "budget": [
+      {
+        "name": "statistical (bootstrap)",
+        "variance_fraction": 1.0,
+        "kind": "A",
+        "note": "spread over 88 resamples"
+      }
+    ],
+    "meta": {
+      "fit_points": 13,
+      "saturation_index": 18
+    }
+  },
+  "sensor_temperature_c": {
+    "value": null,
+    "u": null,
+    "relative_u": null,
+    "unit": "C",
+    "status": "NOT_MEASURED",
+    "reason": "camera reports no temperature readback",
+    "terms": [],
+    "budget": [],
+    "meta": {}
+  },
+  "shot_fpn_crossover_e": {
+    "value": 21244.375664604075,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "e-",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {
+      "note": "above this the frozen pattern dominates; neither more light nor more averaging improves SNR, only flat-fielding does"
+    }
+  },
+  "shot_limited_fraction": {
+    "value": 91.92864460959643,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "%",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {
+      "note": "share of the camera's dynamic range that is limited by photon statistics rather than by the hardware"
+    }
+  },
+  "shot_limited_span_db": {
+    "value": 68.54117657382831,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "dB",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {
+      "note": "the part of the range where the camera is at the physics limit"
+    }
+  },
+  "snr_max": {
+    "value": 103.37747963582909,
+    "u": 0.2613522651520079,
+    "relative_u": 0.0025281353934404403,
+    "unit": "x",
+    "status": "DEGRADED",
+    "reason": "only 88/120 bootstrap resamples produced a finite result",
+    "terms": [
+      {
+        "name": "statistical (bootstrap)",
+        "contribution": 0.2613522651520079,
+        "kind": "A",
+        "note": "spread over 88 resamples"
+      }
+    ],
+    "budget": [
+      {
+        "name": "statistical (bootstrap)",
+        "variance_fraction": 1.0,
+        "kind": "A",
+        "note": "spread over 88 resamples"
+      }
+    ],
+    "meta": {
+      "fit_points": 13,
+      "saturation_index": 18
+    }
+  },
+  "source_drift_pct": {
+    "value": 0.12402683204480378,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "%",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {
+      "measured": true
+    }
+  },
+  "system_gain_dn_per_e": {
+    "value": 0.3817145813571148,
+    "u": 0.0018185120446175998,
+    "relative_u": 0.004764062295320814,
+    "unit": "DN/e-",
+    "status": "DEGRADED",
+    "reason": "only 88/120 bootstrap resamples produced a finite result",
+    "terms": [
+      {
+        "name": "statistical (bootstrap)",
+        "contribution": 0.001818277868848853,
+        "kind": "A",
+        "note": "spread over 88 resamples"
+      },
+      {
+        "name": "quantization",
+        "contribution": 2.9183010018792943e-05,
+        "kind": "B",
+        "note": "uniform 1 DN rounding on the variance axis, 1/sqrt(12)"
+      }
+    ],
+    "budget": [
+      {
+        "name": "statistical (bootstrap)",
+        "variance_fraction": 0.9997424700137142,
+        "kind": "A",
+        "note": "spread over 88 resamples"
+      },
+      {
+        "name": "quantization",
+        "variance_fraction": 0.00025752998628579375,
+        "kind": "B",
+        "note": "uniform 1 DN rounding on the variance axis, 1/sqrt(12)"
+      }
+    ],
+    "meta": {
+      "fit_points": 13,
+      "saturation_index": 18
+    }
+  },
+  "total_range_db": {
+    "value": 74.55910708235689,
+    "u": 0.0,
+    "relative_u": 0.0,
+    "unit": "dB",
+    "status": "OK",
+    "reason": "",
+    "terms": [],
+    "budget": [],
+    "meta": {}
+  }
+}

@@ -1,4 +1,13 @@
-runs/
+# Raw frames only. Reports, metrics, figures and manifests ARE committed so a
+# run can be consulted without a clone of the data: report.html and
+# primer.html are self-contained, and manifest.json records exactly which
+# frames produced them.
+#
+# The frames themselves are ~5 GB across four runs, with single files over
+# GitHub's 100 MB hard limit. They exist so the owner can re-derive with
+# `camchar replay` when an estimator improves; nobody browsing needs them.
+runs/*/raw/
+
 .venv/
 __pycache__/
 *.pyc
