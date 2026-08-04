@@ -429,7 +429,19 @@ def decompose_linearity(
         out["linearity_compression_pct"] = 100.0 * (1.0 - bright_slope / faint_slope)
 
     # What a smooth correction cannot remove.
-    quad = np.polyfit(t, s, 2)
+    #
+    # Weighted by 1/signal, because the number reported is a *relative*
+    # residual and an unweighted fit minimises the *absolute* one. Those are
+    # not the same problem: an unweighted quadratic bends to reduce absolute
+    # error at the bright end and pays for it at the faint end, where a small
+    # absolute miss is a large relative one. On the CS505MUP1 that made the
+    # quadratic residual (2.42%) come out *larger* than the linear one
+    # (0.69%), which reads as "irregular" and is really "the two fits were
+    # optimising different things". A line is a special case of a quadratic,
+    # so once both minimise relative error the comparison means something.
+    with np.errstate(divide="ignore", invalid="ignore"):
+        weights = np.where(s > 0, 1.0 / s, 0.0)
+    quad = np.polyfit(t, s, 2, w=weights)
     fitted = np.polyval(quad, t)
     with np.errstate(divide="ignore", invalid="ignore"):
         q_resid = 100.0 * (s - fitted) / fitted

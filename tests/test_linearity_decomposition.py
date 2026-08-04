@@ -156,3 +156,44 @@ def test_matches_the_reference_sensor():
         "the reference sensor is linear well past a third of full scale, got "
         f"{out['linearity_range_1pct_frac']:.2f}"
     )
+
+
+def test_quadratic_residual_never_exceeds_the_linear_one():
+    """A line is a special case of a quadratic, so the smooth fit cannot be
+    the worse of the two -- provided both optimise the same thing.
+
+    They did not. ``polyfit`` minimises *absolute* squared error while the
+    metric reports a *relative* residual, so an unweighted quadratic bent to
+    reduce absolute error at the bright end and paid for it at the faint end,
+    where a small absolute miss is a large relative one. On the CS505MUP1,
+    whose sweep spans 204 DN to 3900 DN, that reported 2.42% after a quadratic
+    against 0.69% after a line -- which reads as "irregular" and actually meant
+    "the two fits were solving different problems".
+    """
+    t = np.linspace(2857.0, 48125.0, 20)          # the CS505MUP1's span
+    signal = _compressive(t, 0.02)
+    signal *= 4079.0 / signal.max() * 0.95        # 5%..95% of a 4079 DN range
+    out = decompose_linearity(t, signal, 4079.0)
+
+    worst_line = max(
+        abs(out["linearity_error_min_pct"]), abs(out["linearity_error_max_pct"])
+    )
+    assert out["linearity_residual_quadratic_pct"] <= worst_line + 1e-9, (
+        f"quadratic residual {out['linearity_residual_quadratic_pct']:.3f}% "
+        f"exceeds the linear one {worst_line:.3f}%"
+    )
+
+
+def test_wide_dynamic_range_sweeps_stay_consistent():
+    """The failure only appeared on a sweep spanning a large signal ratio."""
+    for span in (5.0, 20.0, 100.0):
+        t = np.linspace(1000.0, 1000.0 * span, 24)
+        s = _compressive(t, 0.03)
+        out = decompose_linearity(t, s, s.max() / 0.95)
+        worst_line = max(
+            abs(out["linearity_error_min_pct"]), abs(out["linearity_error_max_pct"])
+        )
+        assert out["linearity_residual_quadratic_pct"] <= worst_line + 1e-9, (
+            f"span {span}x: quad {out['linearity_residual_quadratic_pct']:.3f}% "
+            f"> line {worst_line:.3f}%"
+        )
