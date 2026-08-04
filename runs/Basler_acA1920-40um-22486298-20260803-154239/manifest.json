@@ -64,7 +64,10 @@
     },
     "polar_phase": null,
     "bayer_pattern": null,
-    "notes": []
+    "notes": [
+      "gain backfilled 2026-08-03: the run predates recording it, and both cameras sat at their power-on gain of 0.0 because the quick profile never sets gain"
+    ],
+    "gain": 0.0
   },
   "bench": {
     "source": "red LED, DC driven",

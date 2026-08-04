@@ -43,6 +43,12 @@ class Capabilities:
     bit_depth: int = 8
     exposure_limits_us: tuple[int, int] = (0, 0)
     gain_limits: tuple[float, float] = (0.0, 0.0)
+    #: The gain the run actually used. Recorded because the limits alone do
+    #: not identify a measurement: K, read noise and full well all move with
+    #: gain, so two runs at different settings are indistinguishable in a
+    #: manifest that stores only the range. ``None`` when the camera exposes
+    #: no gain control.
+    gain: float | None = None
 
     pixel_format: str | None = None
     available_pixel_formats: tuple[str, ...] = ()
@@ -89,6 +95,7 @@ class Capabilities:
             "available_pixel_formats": list(self.available_pixel_formats),
             "exposure_limits_us": list(self.exposure_limits_us),
             "gain_limits": list(self.gain_limits),
+            "gain": self.gain,
             "features": {
                 "temperature": self.has_temperature,
                 "tec": self.has_tec,
@@ -141,6 +148,7 @@ class Capabilities:
             bit_depth=int(data.get("bit_depth", 8)),
             exposure_limits_us=tuple(data.get("exposure_limits_us", (0, 0))),
             gain_limits=tuple(data.get("gain_limits", (0.0, 0.0))),
+            gain=data.get("gain"),
             pixel_format=data.get("pixel_format"),
             available_pixel_formats=tuple(data.get("available_pixel_formats", ())),
             has_temperature=bool(features.get("temperature", False)),
@@ -184,6 +192,7 @@ def probe(camera: Any) -> Capabilities:
         bit_depth=int(_call(camera, "get_bit_depth", 8) or 8),
         exposure_limits_us=(int(exposure_limits[0]), int(exposure_limits[1])),
         gain_limits=(float(gain_limits[0]), float(gain_limits[1])),
+        gain=_call(camera, "get_gain", None),
         # Verified by actually reading, not by asking: a driver that advertises
         # a capability and then returns None would make the dark-current metric
         # claim a temperature tag it never got.

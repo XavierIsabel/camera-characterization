@@ -290,7 +290,7 @@ td.kind, td.note { font-size: 12.5px; }
     </p>
   </section>
 
-  <section class='caveats'><h3>What this run could not establish</h3><ul><li>the camera is delivering mono16 (12-bit) but supports mono16 (16-bit). Characterizing at the shallower depth throws away 4 bits: read noise may fall below one quantization step and become unmeasurable, and dynamic range is capped by the converter rather than by the sensor</li></ul></section>
+  <section class='caveats'><h3>What this run could not establish</h3><ul><li>the camera is delivering mono16 (12-bit) but supports mono16 (16-bit). Characterizing at the shallower depth throws away 4 bits: read noise may fall below one quantization step and become unmeasurable, and dynamic range is capped by the converter rather than by the sensor</li><li>gain backfilled 2026-08-03: the run predates recording it, and both cameras sat at their power-on gain of 0.0 because the quick profile never sets gain</li></ul></section>
 
   <section class="views">
     <h2>Where this camera is limited</h2>
@@ -1030,7 +1030,7 @@ td.kind, td.note { font-size: 12.5px; }
     &quot;python&quot;: &quot;3.12.12&quot;,
     &quot;camchar_version&quot;: &quot;0.1.0&quot;,
     &quot;git_commit&quot;: &quot;ddee518&quot;,
-    &quot;finished_utc&quot;: &quot;2026-08-04T02:08:13+00:00&quot;
+    &quot;finished_utc&quot;: &quot;2026-08-04T02:28:19+00:00&quot;
   },
   &quot;capabilities&quot;: {
     &quot;driver&quot;: &quot;thorlabs-kiralux-usb&quot;,
@@ -1053,6 +1053,7 @@ td.kind, td.note { font-size: 12.5px; }
       0.0,
       48.0
     ],
+    &quot;gain&quot;: 0.0,
     &quot;features&quot;: {
       &quot;temperature&quot;: false,
       &quot;tec&quot;: false,
@@ -1110,7 +1111,8 @@ td.kind, td.note { font-size: 12.5px; }
     &quot;polar_phase&quot;: 90,
     &quot;bayer_pattern&quot;: null,
     &quot;notes&quot;: [
-      &quot;the camera is delivering mono16 (12-bit) but supports mono16 (16-bit). Characterizing at the shallower depth throws away 4 bits: read noise may fall below one quantization step and become unmeasurable, and dynamic range is capped by the converter rather than by the sensor&quot;
+      &quot;the camera is delivering mono16 (12-bit) but supports mono16 (16-bit). Characterizing at the shallower depth throws away 4 bits: read noise may fall below one quantization step and become unmeasurable, and dynamic range is capped by the converter rather than by the sensor&quot;,
+      &quot;gain backfilled 2026-08-03: the run predates recording it, and both cameras sat at their power-on gain of 0.0 because the quick profile never sets gain&quot;
     ]
   },
   &quot;bench&quot;: {
@@ -1368,6 +1370,16 @@ td.kind, td.note { font-size: 12.5px; }
       &quot;t&quot;: 5.357,
       &quot;message&quot;: &quot;digital integrity&quot;,
       &quot;verdict&quot;: &quot;all digital path integrity checks passed&quot;
+    },
+    {
+      &quot;t&quot;: 4.624,
+      &quot;message&quot;: &quot;no test pattern available&quot;,
+      &quot;note&quot;: &quot;camera exposes no test pattern; the digital chain is checked by bit alignment and code coverage only&quot;
+    },
+    {
+      &quot;t&quot;: 4.624,
+      &quot;message&quot;: &quot;digital integrity&quot;,
+      &quot;verdict&quot;: &quot;all digital path integrity checks passed&quot;
     }
   ],
   &quot;replays&quot;: [
@@ -1382,9 +1394,15 @@ td.kind, td.note { font-size: 12.5px; }
       &quot;camchar_version&quot;: &quot;0.1.0&quot;,
       &quot;git_commit&quot;: &quot;e1b1f42&quot;,
       &quot;note&quot;: &quot;corrected cross-class wording&quot;
+    },
+    {
+      &quot;at&quot;: &quot;2026-08-04T02:28:19+00:00&quot;,
+      &quot;camchar_version&quot;: &quot;0.1.0&quot;,
+      &quot;git_commit&quot;: &quot;ba8b8a5&quot;,
+      &quot;note&quot;: &quot;verify gain survives replay&quot;
     }
   ],
-  &quot;elapsed_s&quot;: 123.7
+  &quot;elapsed_s&quot;: 118.3
 }</pre>
     </details>
     <p class="muted">

@@ -7,7 +7,7 @@
     "python": "3.12.12",
     "camchar_version": "0.1.0",
     "git_commit": "ddee518",
-    "finished_utc": "2026-08-04T02:08:13+00:00"
+    "finished_utc": "2026-08-04T02:28:19+00:00"
   },
   "capabilities": {
     "driver": "thorlabs-kiralux-usb",
@@ -30,6 +30,7 @@
       0.0,
       48.0
     ],
+    "gain": 0.0,
     "features": {
       "temperature": false,
       "tec": false,
@@ -87,7 +88,8 @@
     "polar_phase": 90,
     "bayer_pattern": null,
     "notes": [
-      "the camera is delivering mono16 (12-bit) but supports mono16 (16-bit). Characterizing at the shallower depth throws away 4 bits: read noise may fall below one quantization step and become unmeasurable, and dynamic range is capped by the converter rather than by the sensor"
+      "the camera is delivering mono16 (12-bit) but supports mono16 (16-bit). Characterizing at the shallower depth throws away 4 bits: read noise may fall below one quantization step and become unmeasurable, and dynamic range is capped by the converter rather than by the sensor",
+      "gain backfilled 2026-08-03: the run predates recording it, and both cameras sat at their power-on gain of 0.0 because the quick profile never sets gain"
     ]
   },
   "bench": {
@@ -345,6 +347,16 @@
       "t": 5.357,
       "message": "digital integrity",
       "verdict": "all digital path integrity checks passed"
+    },
+    {
+      "t": 4.624,
+      "message": "no test pattern available",
+      "note": "camera exposes no test pattern; the digital chain is checked by bit alignment and code coverage only"
+    },
+    {
+      "t": 4.624,
+      "message": "digital integrity",
+      "verdict": "all digital path integrity checks passed"
     }
   ],
   "replays": [
@@ -359,7 +371,13 @@
       "camchar_version": "0.1.0",
       "git_commit": "e1b1f42",
       "note": "corrected cross-class wording"
+    },
+    {
+      "at": "2026-08-04T02:28:19+00:00",
+      "camchar_version": "0.1.0",
+      "git_commit": "ba8b8a5",
+      "note": "verify gain survives replay"
     }
   ],
-  "elapsed_s": 123.7
+  "elapsed_s": 118.3
 }
