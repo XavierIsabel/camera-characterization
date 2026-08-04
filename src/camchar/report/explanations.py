@@ -688,12 +688,26 @@ EXPLANATIONS: dict[str, Explanation] = {
             "filter positions."
         ),
         how="The spread of the per-class mean responses.",
-        error="Statistical over the class means.",
+        error=(
+            "The dominant error is not statistical. This figure cannot "
+            "distinguish the camera's own analyzer mismatch from polarization "
+            "in the illumination, because both make the classes read "
+            "differently. See below."
+        ),
         read=(
-            "Not a defect. On a polarization camera this is the analyzer "
-            "transmission mismatch, a real calibration constant that downstream "
-            "processing needs in order to recover Stokes parameters correctly. "
-            "Zero by construction on a mono sensor."
+            "Not a defect, and on a polarization camera it is the number that "
+            "sets your polarimetric accuracy -- but it is TWO things added "
+            "together, and only one of them belongs to the camera. "
+            "Analyzer transmission mismatch is a fixed calibration constant. "
+            "Polarization in your illumination is a property of the bench and "
+            "changes whenever you move it. Baking the second into a "
+            "calibration file makes every later measurement inherit tonight's "
+            "setup. Separate them by rotating the camera about its optical "
+            "axis and re-measuring: the camera term rotates with the sensor, "
+            "the illumination term stays fixed in the lab frame. On the "
+            "reference CS505MUP1 a measured 4.37% split into 4.00% "
+            "illumination and 1.12% camera -- four fifths of it was the "
+            "bench. Zero by construction on a mono sensor."
         ),
     ),
 }
