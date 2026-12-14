@@ -199,8 +199,10 @@ def check(
         typer.echo("")
 
     if all(r.ok for r in results):
-        typer.echo("Bench is ready. Run:  camchar run --driver "
-                   f"{driver} --lamp {lamp} --pixel-pitch-um 5.86")
+        typer.echo(
+            "Bench is ready. Run:  camchar run --driver "
+            f"{driver} --lamp {lamp} --pixel-pitch-um 5.86"
+        )
     else:
         typer.echo("Fix the items marked FIX, then re-run this check.")
         raise typer.Exit(1)
@@ -310,8 +312,11 @@ def field(
     typer.echo(f"  saturated    {stats['saturated_pct']:6.2f} %")
     typer.echo(f"  exposure     {exposure / 1000:6.2f} ms")
     typer.echo("")
-    typer.echo("READY - the sweep will accept this field" if ready
-               else "not ready yet - keep widening the flat region")
+    typer.echo(
+        "READY - the sweep will accept this field"
+        if ready
+        else "not ready yet - keep widening the flat region"
+    )
 
 
 @app.command()
@@ -353,21 +358,17 @@ def replay(
     metrics_path = directory / "metrics.json"
     if metrics_path.exists():
         before = {
-            name: entry.get("value")
-            for name, entry in json.loads(metrics_path.read_text()).items()
+            name: entry.get("value") for name, entry in json.loads(metrics_path.read_text()).items()
         }
 
-    run = replay_run(
-        directory, pixel_pitch_um=pixel_pitch_um, edge_frame=edge_frame, note=note
-    )
+    run = replay_run(directory, pixel_pitch_um=pixel_pitch_um, edge_frame=edge_frame, note=note)
 
     # Compare what was *written*, not what is in memory. `to_dict` normalises
     # a NaN value to null, so diffing against the in-memory Estimate reports
     # every NOT_MEASURED metric as having changed None -> nan when nothing in
     # the file moved at all.
     after = {
-        name: entry.get("value")
-        for name, entry in json.loads(metrics_path.read_text()).items()
+        name: entry.get("value") for name, entry in json.loads(metrics_path.read_text()).items()
     }
     changed = [
         (name, before[name], after[name])
@@ -484,9 +485,7 @@ def _open_camera(stack: ExitStack, driver: str, serial: str | None, lamp: str):
             "installed into this environment (see README, 'Real cameras')"
         ) from exc
 
-    camera = stack.enter_context(
-        open_sensor(driver=driver, sensor_type="camera", serial=serial)
-    )
+    camera = stack.enter_context(open_sensor(driver=driver, sensor_type="camera", serial=serial))
     if lamp.startswith("file:"):
         base = Path(lamp.split(":", 1)[1])
         control = FileLamp(base.with_suffix(".request"), base.with_suffix(".ack"))

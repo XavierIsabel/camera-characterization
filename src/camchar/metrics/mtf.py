@@ -147,7 +147,9 @@ def _crossing(frequency: NDArray, mtf: NDArray, level: float) -> float:
     return float(x0 + (y0 - level) * (x1 - x0) / (y0 - y1))
 
 
-def summarize(result: dict[str, object], pixel_pitch_um: float | None = None) -> dict[str, Estimate]:
+def summarize(
+    result: dict[str, object], pixel_pitch_um: float | None = None
+) -> dict[str, Estimate]:
     """Package MTF results, with the physical Nyquist limit for scale."""
     angle = float(result["angle_deg"])
     mtf50 = float(result["mtf50"])

@@ -92,9 +92,7 @@ def replay(
     run = CharacterizationRun.reopen(Path(directory))
 
     acquired = set(run.blocks_run)
-    candidates = default_blocks(
-        NullLamp(), run.config, pixel_pitch_um, edge_frame
-    )
+    candidates = default_blocks(NullLamp(), run.config, pixel_pitch_um, edge_frame)
     replayed: list[str] = []
     for block in candidates:
         if block.name not in acquired:
@@ -113,9 +111,7 @@ def replay(
     # otherwise vanish from blocks_run without explanation.
     for name in acquired:
         if name not in replayed:
-            run.blocks_skipped.setdefault(
-                name, "acquired, but could not be re-derived on replay"
-            )
+            run.blocks_skipped.setdefault(name, "acquired, but could not be re-derived on replay")
     run.blocks_run = [name for name in run.blocks_run if name in replayed]
 
     build_derived_views(run)
@@ -312,9 +308,7 @@ def build_derived_views(run: CharacterizationRun) -> None:
     """
     required = ("read_noise_e", "full_well_e", "system_gain_dn_per_e")
     missing = [
-        name
-        for name in required
-        if name not in run.metrics or not run.metrics[name].is_measured
+        name for name in required if name not in run.metrics or not run.metrics[name].is_measured
     ]
     if missing:
         run.add_metrics(
@@ -414,9 +408,7 @@ def _add_regime_map(run: CharacterizationRun, model: CameraModel) -> None:
     )
 
 
-def _add_counterfactuals(
-    run: CharacterizationRun, model: CameraModel, exposure_s: float
-) -> None:
+def _add_counterfactuals(run: CharacterizationRun, model: CameraModel, exposure_s: float) -> None:
     """Dashed what-if curves. Not ranked, not recommended -- just drawn."""
     signal = np.logspace(0, np.log10(max(model.full_well_e, 10.0)), 120)
     baseline = model.snr(signal, exposure_s)
@@ -446,7 +438,9 @@ def _add_headroom(run: CharacterizationRun, model: CameraModel) -> None:
     """Where the camera has slack and where it is pinned."""
     dn_max = (1 << model.bit_depth) - 1
     saturation_dn = run.metrics.get("saturation_dn")
-    used_dn = saturation_dn.value if saturation_dn is not None and saturation_dn.is_measured else 0.0
+    used_dn = (
+        saturation_dn.value if saturation_dn is not None and saturation_dn.is_measured else 0.0
+    )
 
     bars = [
         {
@@ -460,7 +454,9 @@ def _add_headroom(run: CharacterizationRun, model: CameraModel) -> None:
         },
         {
             "name": "electrons per ADC code",
-            "value": 1.0 / model.system_gain_dn_per_e if model.system_gain_dn_per_e else float("nan"),
+            "value": 1.0 / model.system_gain_dn_per_e
+            if model.system_gain_dn_per_e
+            else float("nan"),
             "unit": "e-/DN",
             "note": (
                 "below 1 the ADC resolves individual electrons and quantization "

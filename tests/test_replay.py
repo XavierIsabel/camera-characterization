@@ -39,9 +39,14 @@ def stored_run(tmp_path_factory):
     config.max_dark_exposure_s = 0.5
     config.bootstrap_resamples = 20
 
-    bench = BenchConfig(source="synthetic LED", wavelength_nm=630.0,
-                        source_fwhm_nm=20.0, diffuser="none",
-                        ambient_temperature_c=22.0, operator="test")
+    bench = BenchConfig(
+        source="synthetic LED",
+        wavelength_nm=630.0,
+        source_fwhm_nm=20.0,
+        diffuser="none",
+        ambient_temperature_c=22.0,
+        operator="test",
+    )
     root = tmp_path_factory.mktemp("replay_runs")
     run = characterize(camera, bench=bench, config=config, lamp=lamp, root=root)
     return run.directory
@@ -84,12 +89,10 @@ def test_replay_keeps_the_run_identity(stored_run):
     replay(stored_run)
     manifest_after = json.loads((stored_run / "manifest.json").read_text())
 
-    assert (manifest_after["provenance"]["run_id"]
-            == manifest_before["provenance"]["run_id"])
-    assert (manifest_after["provenance"]["started_utc"]
-            == manifest_before["provenance"]["started_utc"]), (
-        "the acquisition time belongs to the acquisition, not to the re-derivation"
-    )
+    assert manifest_after["provenance"]["run_id"] == manifest_before["provenance"]["run_id"]
+    assert (
+        manifest_after["provenance"]["started_utc"] == manifest_before["provenance"]["started_utc"]
+    ), "the acquisition time belongs to the acquisition, not to the re-derivation"
     assert manifest_after["blocks_run"] == manifest_before["blocks_run"]
 
 
@@ -129,7 +132,9 @@ def test_replay_drops_metrics_a_corrected_estimator_no_longer_emits(stored_run):
     replay leaving the old value behind would be worse than not replaying."""
     metrics = json.loads((stored_run / "metrics.json").read_text())
     metrics["invented_metric_that_no_estimator_emits"] = {
-        "value": 1.0, "unit": "", "status": "OK",
+        "value": 1.0,
+        "unit": "",
+        "status": "OK",
     }
     (stored_run / "metrics.json").write_text(json.dumps(metrics))
 
@@ -206,10 +211,8 @@ def test_a_quick_run_costs_no_more_than_four_lamp_interventions(tmp_path):
     config.max_dark_exposure_s = 0.2
     config.bootstrap_resamples = 8
 
-    characterize(camera, bench=BenchConfig(), config=config, lamp=lamp,
-                 root=tmp_path)
+    characterize(camera, bench=BenchConfig(), config=config, lamp=lamp, root=tmp_path)
 
     assert len(lamp.transitions) <= 4, (
-        f"a quick run took {len(lamp.transitions)} lamp interventions: "
-        f"{lamp.transitions}"
+        f"a quick run took {len(lamp.transitions)} lamp interventions: {lamp.transitions}"
     )

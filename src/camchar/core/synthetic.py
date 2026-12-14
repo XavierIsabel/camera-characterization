@@ -226,9 +226,12 @@ class SyntheticSensor:
     def expected_mean_dn(self, exposure_s: float, photon_rate_e_per_s: float) -> float:
         """Analytic mean DN, ignoring clipping. Used to place sweep points."""
         t = self.truth
-        mean_e = photon_rate_e_per_s * exposure_s * float(
-            np.mean(self.illumination_map * self.class_gain_map)
-        ) + t.dark_current_e_per_s * exposure_s
+        mean_e = (
+            photon_rate_e_per_s
+            * exposure_s
+            * float(np.mean(self.illumination_map * self.class_gain_map))
+            + t.dark_current_e_per_s * exposure_s
+        )
         return t.offset_dn + t.gain_dn_per_e * min(mean_e, t.full_well_e)
 
     def photon_rate_for_fraction(self, fraction: float, exposure_s: float) -> float:

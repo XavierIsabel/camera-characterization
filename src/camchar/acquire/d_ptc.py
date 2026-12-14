@@ -379,7 +379,9 @@ class PhotonTransferBlock(Block):
             read_noise_dn, _ = read_noise_from_darks(points[0].dark)
 
         results = analyze(
-            dataset, read_noise_dn, n_resamples=run.config.bootstrap_resamples,
+            dataset,
+            read_noise_dn,
+            n_resamples=run.config.bootstrap_resamples,
             seed=run.config.seed,
         )
         run.add_metrics(results)
@@ -395,9 +397,7 @@ class PhotonTransferBlock(Block):
         gate = digital.missing_codes(lit_stack, run.capabilities.bit_depth)
         run.add_gate(gate)
         if gate.metrics:
-            run.add_metrics(
-                {f"missing_ADC_codes_{k}": v for k, v in gate.metrics.items()}
-            )
+            run.add_metrics({f"missing_ADC_codes_{k}": v for k, v in gate.metrics.items()})
 
         curve = build_curve(dataset)
         run.add_figure(
@@ -524,7 +524,6 @@ class PhotonTransferBlock(Block):
                 ),
             },
         )
-
 
 
 def _downsample(image: np.ndarray, target: int = 96) -> np.ndarray:

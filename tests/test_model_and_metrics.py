@@ -101,9 +101,9 @@ class TestFixedPatternCeiling:
         """
         result = averaging_floor(model, signal_e=20.0, n_frames=100)
         assert result["achieved_improvement"] < 0.4 * result["ideal_improvement"]
-        assert result["averaged_noise_e"] == pytest.approx(
-            result["frozen_floor_e"], rel=0.10
-        ), "after 100 frames the residual noise should be essentially all DSNU"
+        assert result["averaged_noise_e"] == pytest.approx(result["frozen_floor_e"], rel=0.10), (
+            "after 100 frames the residual noise should be essentially all DSNU"
+        )
 
     def test_removing_dark_fixed_pattern_restores_averaging(self, model: CameraModel):
         """With DSNU subtracted, faint averaging behaves ideally again."""
@@ -134,9 +134,7 @@ class TestCounterfactuals:
         assert faint_gain == pytest.approx(1.0, abs=0.02)
         assert bright_gain > 1.25
 
-    def test_every_counterfactual_carries_a_plain_language_description(
-        self, model: CameraModel
-    ):
+    def test_every_counterfactual_carries_a_plain_language_description(self, model: CameraModel):
         for variant in counterfactuals(model):
             assert len(variant.description) > 40
             assert variant.name
@@ -301,18 +299,14 @@ class TestSpectrogram:
 class TestDarkMetrics:
     def test_dark_current_recovers_injected_rate(self, sensor: SyntheticSensor):
         exposures = np.array([0.05, 0.1, 0.2, 0.4, 0.8, 1.2])
-        means = np.array(
-            [float(np.mean(sensor.dark_frames(4, float(t)))) for t in exposures]
-        )
+        means = np.array([float(np.mean(sensor.dark_frames(4, float(t)))) for t in exposures])
         gain = Estimate.exact(sensor.truth.gain_dn_per_e, "DN/e-")
         result = dark_metrics.dark_current(exposures, means, gain, temperature_c=38.0)
         assert result.value == pytest.approx(sensor.truth.dark_current_e_per_s, rel=0.15)
 
     def test_dark_current_without_temperature_is_degraded(self, sensor: SyntheticSensor):
         exposures = np.array([0.05, 0.2, 0.5, 1.0])
-        means = np.array(
-            [float(np.mean(sensor.dark_frames(2, float(t)))) for t in exposures]
-        )
+        means = np.array([float(np.mean(sensor.dark_frames(2, float(t)))) for t in exposures])
         gain = Estimate.exact(sensor.truth.gain_dn_per_e, "DN/e-")
         result = dark_metrics.dark_current(exposures, means, gain, temperature_c=None)
         assert result.status.value == "DEGRADED"

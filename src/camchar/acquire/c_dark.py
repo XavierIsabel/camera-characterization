@@ -178,9 +178,7 @@ class DarkBlock(Block):
                 "sensor_temperature_c": (
                     Estimate.exact(temperature, "C")
                     if temperature is not None
-                    else Estimate.not_measured(
-                        "C", "camera reports no temperature readback"
-                    )
+                    else Estimate.not_measured("C", "camera reports no temperature readback")
                 ),
             }
         )

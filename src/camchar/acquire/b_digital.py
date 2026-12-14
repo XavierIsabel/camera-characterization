@@ -93,11 +93,7 @@ class DigitalIntegrityBlock(Block):
 
         proceed, message = digital.run_gates(gates)
         run.add_metrics(
-            {
-                "digital_integrity": Estimate.exact(
-                    1.0 if proceed else 0.0, "", note=message
-                )
-            }
+            {"digital_integrity": Estimate.exact(1.0 if proceed else 0.0, "", note=message)}
         )
         run.log("digital integrity", verdict=message)
         if not proceed:

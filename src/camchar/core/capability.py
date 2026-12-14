@@ -160,9 +160,7 @@ class Capabilities:
             has_test_pattern=bool(features.get("test_pattern", False)),
             has_trigger=bool(features.get("trigger", False)),
             has_chunk_timestamps=bool(features.get("chunk_timestamps", False)),
-            is_polarization=bool(
-                features.get("polarization", False) or kind == "dofp"
-            ),
+            is_polarization=bool(features.get("polarization", False) or kind == "dofp"),
             polar_phase=data.get("polar_phase"),
             bayer_pattern=bayer,
             notes=list(data.get("notes", ())),

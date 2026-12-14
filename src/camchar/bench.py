@@ -64,9 +64,7 @@ def preflight(camera: Any, lamp: Lamp, stability_seconds: float = 20.0) -> list[
 
     lamp.on()
     saturation_us, plateau = _find_saturation(camera, dn_max, low, high)
-    checks.append(
-        _check_saturation(saturation_us, plateau, dark_level, dn_max, low, high)
-    )
+    checks.append(_check_saturation(saturation_us, plateau, dark_level, dn_max, low, high))
 
     if saturation_us is None or plateau <= dark_level * 1.05 + 2.0:
         return checks
@@ -87,9 +85,7 @@ def _grab(camera: Any, n: int) -> np.ndarray:
     return np.stack([np.asarray(camera.get_frame()) for _ in range(n)])
 
 
-def _find_saturation(
-    camera: Any, dn_max: int, low: int, high: int
-) -> tuple[int | None, float]:
+def _find_saturation(camera: Any, dn_max: int, low: int, high: int) -> tuple[int | None, float]:
     """Smallest exposure at which pixels start hitting the ceiling.
 
     Judged on the *central region*, because that is where the photon-transfer
@@ -384,9 +380,7 @@ def _check_saturation(
     )
 
 
-def _check_uniformity(
-    frames: np.ndarray, dn_max: int, dark_level: float = 0.0
-) -> Check:
+def _check_uniformity(frames: np.ndarray, dn_max: int, dark_level: float = 0.0) -> Check:
     mean_frame = np.mean(frames.astype(np.float64), axis=0)
     if float((mean_frame >= 0.99 * dn_max).mean()) > 0.02:
         return Check(

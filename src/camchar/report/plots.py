@@ -67,7 +67,8 @@ def _domain(series: Sequence[Series], axis: Axis, which: str) -> tuple[float, fl
     if axis.domain:
         return axis.domain
     values = np.concatenate(
-        [_finite(s.x if which == "x" else s.y) for s in series if len(s.x)] or [np.array([0.0, 1.0])]
+        [_finite(s.x if which == "x" else s.y) for s in series if len(s.x)]
+        or [np.array([0.0, 1.0])]
     )
     if axis.log:
         values = values[values > 0]
@@ -271,8 +272,10 @@ def line_chart(
     """
     usable = [s for s in series if len(s.x) and len(s.y)]
     if not usable:
-        return f'<figure class="chart empty"><figcaption>{_esc(title)}</figcaption>' \
-               f'<p class="chart-caption">No data.</p></figure>'
+        return (
+            f'<figure class="chart empty"><figcaption>{_esc(title)}</figcaption>'
+            f'<p class="chart-caption">No data.</p></figure>'
+        )
 
     sx = _Scale(_domain(usable, x_axis, "x"), (MARGIN["left"], width - MARGIN["right"]), x_axis.log)
     sy = _Scale(
@@ -355,7 +358,9 @@ def line_chart(
         }
     )
     body = "".join(parts) + f'<script type="application/json" class="chart-data">{payload}</script>'
-    return _frame(chart_id, title, x_axis, y_axis, sx, sy, body, _legend(usable), caption, width, height)
+    return _frame(
+        chart_id, title, x_axis, y_axis, sx, sy, body, _legend(usable), caption, width, height
+    )
 
 
 def stacked_share_chart(
@@ -382,7 +387,11 @@ def stacked_share_chart(
     with np.errstate(divide="ignore", invalid="ignore"):
         fractions = np.where(totals > 0, matrix / totals, 0.0)
 
-    sx = _Scale((float(np.min(xs)), float(np.max(xs))), (MARGIN["left"], width - MARGIN["right"]), x_axis.log)
+    sx = _Scale(
+        (float(np.min(xs)), float(np.max(xs))),
+        (MARGIN["left"], width - MARGIN["right"]),
+        x_axis.log,
+    )
     sy = _Scale((0.0, 1.0), (height - MARGIN["bottom"], MARGIN["top"]), False)
 
     parts = []
@@ -392,8 +401,7 @@ def stacked_share_chart(
         cumulative = cumulative + fractions[index]
         top_points = [f"{sx(float(a)):.1f},{sy(float(b)):.1f}" for a, b in zip(xs, cumulative)]
         bottom_points = [
-            f"{sx(float(a)):.1f},{sy(float(b)):.1f}"
-            for a, b in zip(xs[::-1], lower[::-1])
+            f"{sx(float(a)):.1f},{sy(float(b)):.1f}" for a, b in zip(xs[::-1], lower[::-1])
         ]
         parts.append(
             f'<polygon class="band" points="{" ".join(top_points + bottom_points)}" '
@@ -410,10 +418,14 @@ def stacked_share_chart(
             )
             parts.append(_annotation_label(px, label, width))
 
-    legend = '<ul class="legend">' + "".join(
-        f'<li><span class="swatch" style="--swatch:{SERIES[i % 8]}"></span>{_esc(n)}</li>'
-        for i, n in enumerate(names)
-    ) + "</ul>"
+    legend = (
+        '<ul class="legend">'
+        + "".join(
+            f'<li><span class="swatch" style="--swatch:{SERIES[i % 8]}"></span>{_esc(n)}</li>'
+            for i, n in enumerate(names)
+        )
+        + "</ul>"
+    )
 
     payload = json.dumps(
         {
@@ -452,8 +464,12 @@ def categorical_heatmap(
     ys = np.asarray(list(y), dtype=np.float64)
     grid = np.asarray(categories, dtype=int)
 
-    sx = _Scale((float(xs.min()), float(xs.max())), (MARGIN["left"], width - MARGIN["right"]), x_axis.log)
-    sy = _Scale((float(ys.min()), float(ys.max())), (height - MARGIN["bottom"], MARGIN["top"]), y_axis.log)
+    sx = _Scale(
+        (float(xs.min()), float(xs.max())), (MARGIN["left"], width - MARGIN["right"]), x_axis.log
+    )
+    sy = _Scale(
+        (float(ys.min()), float(ys.max())), (height - MARGIN["bottom"], MARGIN["top"]), y_axis.log
+    )
 
     cell_w = (sx(float(xs[1])) - sx(float(xs[0]))) if xs.size > 1 else 6.0
     cell_h = abs(sy(float(ys[1])) - sy(float(ys[0]))) if ys.size > 1 else 6.0
@@ -484,11 +500,17 @@ def categorical_heatmap(
                 f"{_fmt(float(yv))} e-/s</title></rect>"
             )
 
-    legend = '<ul class="legend">' + "".join(
-        f'<li><span class="swatch" style="--swatch:{SERIES[i % 8]}"></span>{_esc(names[i])}</li>'
-        for i in present
-    ) + "</ul>"
-    return _frame(chart_id, title, x_axis, y_axis, sx, sy, "".join(cells), legend, caption, width, height)
+    legend = (
+        '<ul class="legend">'
+        + "".join(
+            f'<li><span class="swatch" style="--swatch:{SERIES[i % 8]}"></span>{_esc(names[i])}</li>'
+            for i in present
+        )
+        + "</ul>"
+    )
+    return _frame(
+        chart_id, title, x_axis, y_axis, sx, sy, "".join(cells), legend, caption, width, height
+    )
 
 
 def bar_chart(
@@ -515,8 +537,7 @@ def bar_chart(
             f'<div class="bar-label">{_esc(label)}</div>'
             f'<div class="bar-track"><div class="bar-fill" style="width:{width_pct:.1f}%"></div></div>'
             f'<div class="bar-value">{_esc(_fmt(value, unit))}</div>'
-            f"</div>"
-            + (f'<p class="bar-note">{_esc(note)}</p>' if note else "")
+            f"</div>" + (f'<p class="bar-note">{_esc(note)}</p>' if note else "")
         )
     caption_html = f'<p class="chart-caption">{caption}</p>' if caption else ""
     return (

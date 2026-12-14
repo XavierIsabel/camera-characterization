@@ -114,12 +114,16 @@ class ControlResponseBlock(Block):
                 camera.set_binning(bx, by)
                 self.lamp.on()
                 run.save_frames(
-                    self.name, f"{label}_lit", self.grab(camera, 8, settle_frames=3),
+                    self.name,
+                    f"{label}_lit",
+                    self.grab(camera, 8, settle_frames=3),
                     binning=[bx, by],
                 )
                 self.lamp.off()
                 run.save_frames(
-                    self.name, f"{label}_dark", self.grab(camera, 8, settle_frames=3),
+                    self.name,
+                    f"{label}_dark",
+                    self.grab(camera, 8, settle_frames=3),
                     binning=[bx, by],
                 )
                 self.lamp.on()

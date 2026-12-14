@@ -86,13 +86,9 @@ class DefectMap:
                 "px",
                 note="in groups of 2+; local interpolation cannot recover these",
             ),
-            f"{self.kind}_largest_cluster": Estimate.exact(
-                float(self.largest_cluster), "px"
-            ),
+            f"{self.kind}_largest_cluster": Estimate.exact(float(self.largest_cluster), "px"),
             f"{self.kind}_full_rows": Estimate.exact(float(len(self.affected_rows)), "rows"),
-            f"{self.kind}_full_columns": Estimate.exact(
-                float(len(self.affected_columns)), "cols"
-            ),
+            f"{self.kind}_full_columns": Estimate.exact(float(len(self.affected_columns)), "cols"),
         }
 
     def to_dict(self) -> dict[str, object]:
@@ -110,9 +106,7 @@ class DefectMap:
         }
 
 
-def find_hot_pixels(
-    dark_mean: NDArray, threshold_sigma: float = DEFAULT_THRESHOLD
-) -> DefectMap:
+def find_hot_pixels(dark_mean: NDArray, threshold_sigma: float = DEFAULT_THRESHOLD) -> DefectMap:
     """Pixels whose mean dark signal sits far above the local population.
 
     The threshold uses a *robust* sigma from the median absolute deviation, not

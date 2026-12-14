@@ -80,8 +80,14 @@ def test_uniformity_is_independent_of_exposure_level():
 
 def test_uniformity_recovers_the_injected_falloff():
     """A field built with a known falloff must measure as that falloff."""
-    truth = SensorTruth(width=192, height=192, offset_dn=100.0,
-                        illumination_falloff=0.20, prnu_fraction=0.005, seed=11)
+    truth = SensorTruth(
+        width=192,
+        height=192,
+        offset_dn=100.0,
+        illumination_falloff=0.20,
+        prnu_fraction=0.005,
+        seed=11,
+    )
     sensor = SyntheticSensor(truth)
     dataset = make_ptc_dataset(sensor, n_levels=12, with_revisit=False)
 
@@ -100,10 +106,10 @@ def test_uniformity_recovers_the_injected_falloff():
 
 def test_uniformity_ignores_prnu():
     """Blur must suppress pixel-to-pixel PRNU, or PRNU reads as lamp structure."""
-    flat = SensorTruth(width=192, height=192, offset_dn=100.0,
-                       illumination_falloff=0.0, prnu_fraction=0.05, seed=5)
-    dataset = make_ptc_dataset(SyntheticSensor(flat), n_levels=12,
-                               with_revisit=False)
+    flat = SensorTruth(
+        width=192, height=192, offset_dn=100.0, illumination_falloff=0.0, prnu_fraction=0.05, seed=5
+    )
+    dataset = make_ptc_dataset(SyntheticSensor(flat), n_levels=12, with_revisit=False)
     measured = dataset.illumination_uniformity()
     assert measured < 0.02, (
         f"a perfectly flat field with 5% PRNU measured {measured:.4f} "
@@ -271,16 +277,21 @@ def test_aim_view_and_the_run_gate_agree_on_the_same_field():
     """
     from camchar.aim import analyze_frame
 
-    truth = SensorTruth(width=192, height=192, offset_dn=120.0,
-                        illumination_falloff=0.18, prnu_fraction=0.01, seed=23)
+    truth = SensorTruth(
+        width=192,
+        height=192,
+        offset_dn=120.0,
+        illumination_falloff=0.18,
+        prnu_fraction=0.01,
+        seed=23,
+    )
     sensor = SyntheticSensor(truth)
     lit = sensor.frames(2, 0.005, sensor.photon_rate_for_fraction(0.5, 0.005))
 
-    from_aim = analyze_frame(lit[0], dn_max=4095,
-                             black_level=truth.offset_dn)["uniformity_pct"] / 100.0
-    from_metric = field_uniformity(
-        lit, np.full(lit.shape, truth.offset_dn)
+    from_aim = (
+        analyze_frame(lit[0], dn_max=4095, black_level=truth.offset_dn)["uniformity_pct"] / 100.0
     )
+    from_metric = field_uniformity(lit, np.full(lit.shape, truth.offset_dn))
 
     assert from_aim == pytest.approx(from_metric, rel=0.20), (
         f"aim view says {from_aim:.4f}, the run's estimator says {from_metric:.4f}"
@@ -290,8 +301,14 @@ def test_aim_view_and_the_run_gate_agree_on_the_same_field():
 def test_bench_preflight_uniformity_uses_the_shared_estimator():
     from camchar.bench import _check_uniformity
 
-    truth = SensorTruth(width=192, height=192, offset_dn=120.0,
-                        illumination_falloff=0.18, prnu_fraction=0.01, seed=23)
+    truth = SensorTruth(
+        width=192,
+        height=192,
+        offset_dn=120.0,
+        illumination_falloff=0.18,
+        prnu_fraction=0.01,
+        seed=23,
+    )
     sensor = SyntheticSensor(truth)
     lit = sensor.frames(4, 0.005, sensor.photon_rate_for_fraction(0.5, 0.005))
 

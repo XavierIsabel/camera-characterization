@@ -121,7 +121,9 @@ def full_run(tmp_path_factory):
     run = characterize(
         camera,
         bench=BenchConfig(
-            source="red LED", wavelength_nm=630.0, source_fwhm_nm=20.0,
+            source="red LED",
+            wavelength_nm=630.0,
+            source_fwhm_nm=20.0,
             ambient_temperature_c=22.0,
         ),
         config=config,
@@ -134,8 +136,15 @@ def full_run(tmp_path_factory):
 
 class TestFullBlockSet:
     def test_all_blocks_ran(self, full_run):
-        for name in ("b_digital", "c_dark", "d_ptc", "e_timing", "g_stability",
-                     "h_spatial", "i_correction"):
+        for name in (
+            "b_digital",
+            "c_dark",
+            "d_ptc",
+            "e_timing",
+            "g_stability",
+            "h_spatial",
+            "i_correction",
+        ):
             assert name in full_run.blocks_run, (
                 f"{name} did not run: {full_run.blocks_skipped.get(name)}"
             )
@@ -197,8 +206,13 @@ class TestReport:
         """The design forbids the report telling the reader what to do."""
         results = CharacterizationRun.load_results(full_run.directory)
         page = render(results).lower()
-        for banned in ("we recommend", "you should upgrade", "recommended upgrade",
-                       "verdict:", "best camera"):
+        for banned in (
+            "we recommend",
+            "you should upgrade",
+            "recommended upgrade",
+            "verdict:",
+            "best camera",
+        ):
             assert banned not in page, f"report contains advice: {banned!r}"
 
     def test_writes_into_the_run_directory(self, full_run):
@@ -255,8 +269,9 @@ class TestBenchPreflight:
         from camchar import bench
 
         camera, lamp = self._camera(
-            SyntheticCamera(SensorTruth(width=64, height=64, seed=61))
-            .sensor.photon_rate_for_fraction(1.0, 0.02)
+            SyntheticCamera(
+                SensorTruth(width=64, height=64, seed=61)
+            ).sensor.photon_rate_for_fraction(1.0, 0.02)
         )
         checks = bench.preflight(camera, lamp, stability_seconds=0.05)
         assert self._named(checks, "brightness").ok
@@ -384,7 +399,10 @@ class TestAimView:
 
         camera = SyntheticCamera(
             SensorTruth(
-                width=320, height=200, seed=93, illumination_falloff=0.02,
+                width=320,
+                height=200,
+                seed=93,
+                illumination_falloff=0.02,
                 full_well_e=25_000.0,
             )
         )
@@ -503,8 +521,15 @@ class TestPrimer:
         from camchar.report.primer import render_primer
 
         page = render_primer()
-        for idea in ("Poisson", "photon transfer", "variance equals mean",
-                     "shot noise", "PRNU", "DSNU", "1 &divide; PRNU"):
+        for idea in (
+            "Poisson",
+            "photon transfer",
+            "variance equals mean",
+            "shot noise",
+            "PRNU",
+            "DSNU",
+            "1 &divide; PRNU",
+        ):
             assert idea in page, f"primer omits {idea!r}"
 
 

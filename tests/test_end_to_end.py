@@ -113,9 +113,7 @@ class TestMeasuredValuesAreRight:
 
     def test_recovers_prnu(self, completed_run):
         run, truth = completed_run
-        assert run.metrics["prnu_pct"].value == pytest.approx(
-            truth.prnu_fraction * 100.0, rel=0.35
-        )
+        assert run.metrics["prnu_pct"].value == pytest.approx(truth.prnu_fraction * 100.0, rel=0.35)
 
     def test_recovers_dark_current(self, completed_run):
         run, truth = completed_run
@@ -187,9 +185,7 @@ class TestDegradesHonestly:
     ):
         """A bench with no switchable source must degrade, not crash."""
         camera = SyntheticCamera(SensorTruth(width=64, height=64, seed=33))
-        run = characterize(
-            camera, bench=bench, config=quick_config, lamp=NullLamp(), root=tmp_path
-        )
+        run = characterize(camera, bench=bench, config=quick_config, lamp=NullLamp(), root=tmp_path)
 
         assert "c_dark" in run.blocks_run
         assert "d_ptc" in run.blocks_skipped
@@ -220,9 +216,7 @@ class TestDegradesHonestly:
 
 
 class TestPolarizationCameraEndToEnd:
-    def test_dofp_camera_runs_and_uses_per_class_statistics(
-        self, tmp_path, bench, quick_config
-    ):
+    def test_dofp_camera_runs_and_uses_per_class_statistics(self, tmp_path, bench, quick_config):
         """The next camera in the queue, driven through the same code path."""
         truth = SensorTruth(
             width=96,
@@ -373,9 +367,7 @@ class TestLampHandlingIsMinimal:
             self._state = state
             self.sequence.append(state)
 
-    def test_a_quick_run_needs_at_most_three_lamp_changes(
-        self, tmp_path, bench, quick_config
-    ):
+    def test_a_quick_run_needs_at_most_three_lamp_changes(self, tmp_path, bench, quick_config):
         camera = SyntheticCamera(SensorTruth(width=64, height=64, seed=81))
         lamp = self._CountingLamp()
         # The synthetic camera's illumination follows the lamp.
@@ -395,9 +387,7 @@ class TestLampHandlingIsMinimal:
         lamp.sequence.clear()
         lamp._state = "on"
 
-        run = characterize(
-            camera, bench=bench, config=quick_config, lamp=lamp, root=tmp_path
-        )
+        run = characterize(camera, bench=bench, config=quick_config, lamp=lamp, root=tmp_path)
         assert "d_ptc" in run.blocks_run, run.blocks_skipped.get("d_ptc")
 
         changes = lamp.sequence

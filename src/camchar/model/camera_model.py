@@ -352,9 +352,7 @@ def averaging_floor(model: CameraModel, signal_e: float, n_frames: int) -> dict[
     The blunt demonstration that fixed-pattern noise is untouched by averaging.
     Temporal terms fall by sqrt(N); PRNU and DSNU do not move at all.
     """
-    temporal_sq = (
-        model.read_noise_e**2 + min(signal_e, model.full_well_e)
-    )
+    temporal_sq = model.read_noise_e**2 + min(signal_e, model.full_well_e)
     frozen_sq = (model.prnu_fraction * min(signal_e, model.full_well_e)) ** 2 + model.dsnu_e**2
 
     single = math.sqrt(temporal_sq + frozen_sq)

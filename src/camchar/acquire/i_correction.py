@@ -104,7 +104,9 @@ class CorrectionEfficacyBlock(Block):
         before, _ = prnu(flat_verify, dark_verify, classes, remove_lamp=True)
         corrected_frames = self._apply(flat_verify, dark_calib, gain_map)
         after, _ = prnu(
-            corrected_frames, np.zeros_like(corrected_frames), classes,
+            corrected_frames,
+            np.zeros_like(corrected_frames),
+            classes,
             remove_lamp=True,
         )
 

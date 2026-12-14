@@ -104,11 +104,7 @@ def _metric_row(name: str, payload: dict[str, Any]) -> str:
     # a quantity like linearity error whose ideal value *is* zero.
     relative = payload.get("relative_u")
     unit = (payload.get("unit") or "").lower()
-    show_relative = (
-        relative is not None
-        and 0 < relative < 0.5
-        and unit not in {"db", "", "x", "%"}
-    )
+    show_relative = relative is not None and 0 < relative < 0.5 and unit not in {"db", "", "x", "%"}
     relative_html = (
         f"<span class='rel'>&plusmn;{relative * 100:.2g}%</span>" if show_relative else ""
     )
@@ -207,7 +203,9 @@ def _chart_snr(figures: dict[str, Any]) -> str:
     signal = budget["signal_e"]
     series = [
         plots.Series("measured camera", signal, budget["snr"], slot=0),
-        plots.Series("shot-noise limit (physics)", signal, budget["snr_shot_limited"], slot=1, dashed=True),
+        plots.Series(
+            "shot-noise limit (physics)", signal, budget["snr_shot_limited"], slot=1, dashed=True
+        ),
         plots.Series("with flat-field correction", signal, budget["snr_flat_fielded"], slot=2),
     ]
     return plots.line_chart(
@@ -240,9 +238,7 @@ def _chart_ptc(figures: dict[str, Any]) -> str:
     # dashed saturation rule already marks where the response ends.
     plateau = max(signal) if signal else 0.0
     keep = [
-        index
-        for index, value in enumerate(signal)
-        if not (plateau > 0 and value >= 0.99 * plateau)
+        index for index, value in enumerate(signal) if not (plateau > 0 and value >= 0.99 * plateau)
     ]
 
     fitted_x = [signal[i] for i in keep if fit_mask[i]]
@@ -308,9 +304,7 @@ def _chart_counterfactuals(figures: dict[str, Any]) -> str:
         return ""
     signal = data["signal_e"]
     series = [
-        plots.Series(
-            variant["name"], signal, variant["gain_ratio"], slot=index, dashed=True
-        )
+        plots.Series(variant["name"], signal, variant["gain_ratio"], slot=index, dashed=True)
         for index, variant in enumerate(data["variants"])
     ]
 
@@ -347,7 +341,9 @@ def _chart_allan(figures: dict[str, Any]) -> str:
     allan = figures.get("allan")
     if not allan:
         return ""
-    series = [plots.Series("Allan deviation", allan["tau_s"], allan["deviation"], slot=0, marker=False)]
+    series = [
+        plots.Series("Allan deviation", allan["tau_s"], allan["deviation"], slot=0, marker=False)
+    ]
     return plots.line_chart(
         "allan",
         "How long averaging keeps paying",
@@ -448,20 +444,33 @@ def _header(manifest: dict[str, Any], figures: dict[str, Any]) -> str:
     facts = [
         ("Camera", f"{capabilities['model']} &middot; {capabilities['driver']}"),
         ("Serial", capabilities["serial"]),
-        ("Sensor", (f"{capabilities['resolution'][0]} &times; {capabilities['resolution'][1]}, "
-                   f"{capabilities['bit_depth']}-bit")),
+        (
+            "Sensor",
+            (
+                f"{capabilities['resolution'][0]} &times; {capabilities['resolution'][1]}, "
+                f"{capabilities['bit_depth']}-bit"
+            ),
+        ),
         ("Pixel classes", f"{classes['kind']} ({classes['n_classes']})"),
-        ("Source", f"{bench['source']}"
-                   + (f", {bench['wavelength_nm']:.0f} nm" if bench.get("wavelength_nm") else "")
-                   + (f" &plusmn; {bench['source_fwhm_nm']:.0f} nm FWHM" if bench.get("source_fwhm_nm") else "")),
+        (
+            "Source",
+            f"{bench['source']}"
+            + (f", {bench['wavelength_nm']:.0f} nm" if bench.get("wavelength_nm") else "")
+            + (
+                f" &plusmn; {bench['source_fwhm_nm']:.0f} nm FWHM"
+                if bench.get("source_fwhm_nm")
+                else ""
+            ),
+        ),
         ("Run", provenance["run_id"]),
         ("Started", provenance["started_utc"]),
-        ("Tool", f"camchar {provenance['camchar_version']}"
-                 + (f" &middot; {provenance['git_commit']}" if provenance.get("git_commit") else "")),
+        (
+            "Tool",
+            f"camchar {provenance['camchar_version']}"
+            + (f" &middot; {provenance['git_commit']}" if provenance.get("git_commit") else ""),
+        ),
     ]
-    items = "".join(
-        f"<div><dt>{_esc(label)}</dt><dd>{value}</dd></div>" for label, value in facts
-    )
+    items = "".join(f"<div><dt>{_esc(label)}</dt><dd>{value}</dd></div>" for label, value in facts)
     return f"<dl class='identity'>{items}</dl>"
 
 

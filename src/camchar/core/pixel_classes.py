@@ -78,8 +78,11 @@ class PixelClass:
         """
         if frame.ndim < 2:
             raise ValueError(f"expected at least 2 dimensions, got shape {frame.shape}")
-        index = (Ellipsis, slice(self.row_offset, None, self.period_rows),
-                 slice(self.col_offset, None, self.period_cols))
+        index = (
+            Ellipsis,
+            slice(self.row_offset, None, self.period_rows),
+            slice(self.col_offset, None, self.period_cols),
+        )
         return frame[index]
 
 
@@ -125,8 +128,7 @@ class PixelClassMap:
         key = pattern.upper()
         if key not in _BAYER_PATTERNS:
             raise ValueError(
-                f"unknown Bayer pattern {pattern!r}; expected one of "
-                f"{sorted(_BAYER_PATTERNS)}"
+                f"unknown Bayer pattern {pattern!r}; expected one of {sorted(_BAYER_PATTERNS)}"
             )
         names = _BAYER_PATTERNS[key]
         positions = ((0, 0), (0, 1), (1, 0), (1, 1))

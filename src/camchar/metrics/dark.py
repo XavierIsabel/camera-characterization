@@ -82,9 +82,7 @@ def dark_current(
     exposures = as_float(exposures_s).ravel()
     means = as_float(mean_dn).ravel()
     if exposures.size < 3:
-        return Estimate.not_measured(
-            "e-/s", "dark ramp needs at least 3 exposure points"
-        )
+        return Estimate.not_measured("e-/s", "dark ramp needs at least 3 exposure points")
     if not system_gain.is_measured:
         return Estimate.not_measured(
             "e-/s", "system gain not available; run the photon-transfer block"
@@ -117,9 +115,7 @@ def dark_current(
     return estimate
 
 
-def dark_current_doubling_temperature(
-    temperatures_c: NDArray, dark_currents: NDArray
-) -> Estimate:
+def dark_current_doubling_temperature(temperatures_c: NDArray, dark_currents: NDArray) -> Estimate:
     """Temperature rise that doubles the dark current, in degrees C.
 
     Measured by exploiting the camera's own self-heating: an uncooled sensor

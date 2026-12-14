@@ -80,9 +80,7 @@ class AllanResult:
 
     def summary(self) -> dict[str, Estimate]:
         white_slope = self.slope_between(self.tau_s[0], self.optimal_tau_s)
-        improvement = (
-            self.deviation[0] / self.floor if self.floor > 0 else math.nan
-        )
+        improvement = self.deviation[0] / self.floor if self.floor > 0 else math.nan
         limited_at_start = self.optimal_index == 0
         last = self.tau_s.size - 1
         limited_at_end = self.optimal_index >= last - 1
@@ -163,9 +161,7 @@ def allan_deviation(
 
     # Averaging factors up to N/3, so the longest tau still has a few clusters.
     max_m = max(n // 3, 2)
-    factors = np.unique(
-        np.round(np.logspace(0, math.log10(max_m), n_points)).astype(int)
-    )
+    factors = np.unique(np.round(np.logspace(0, math.log10(max_m), n_points)).astype(int))
     factors = factors[(factors >= 1) & (factors <= max_m)]
 
     # Cumulative sums make every cluster mean an O(1) lookup.

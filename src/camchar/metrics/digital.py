@@ -153,8 +153,7 @@ def bit_alignment(frames: NDArray, declared_bit_depth: int) -> GateResult:
             passed=False,
             fatal=True,
             detail=(
-                f"{active_bits} bits vary but the camera declares "
-                f"{declared_bit_depth}-bit output"
+                f"{active_bits} bits vary but the camera declares {declared_bit_depth}-bit output"
             ),
             metrics=metrics,
         )
@@ -300,9 +299,7 @@ def black_level_clipping(dark_frames: NDArray) -> GateResult:
     values = data.astype(np.float64)
     mean = float(np.mean(values))
     sigma = float(np.std(values, ddof=1))
-    skew = (
-        float(np.mean(((values - mean) / sigma) ** 3)) if sigma > 0 else float("nan")
-    )
+    skew = float(np.mean(((values - mean) / sigma) ** 3)) if sigma > 0 else float("nan")
 
     metrics = {
         "pixels_at_floor": Estimate.exact(100.0 * floor_fraction, "%"),

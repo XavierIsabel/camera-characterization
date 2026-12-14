@@ -360,10 +360,7 @@ EXPLANATIONS: dict[str, Explanation] = {
     "black_level_clipping_pixels_at_floor": E(
         title="Pixels at the floor",
         group="integrity",
-        what=(
-            "The fraction of dark pixels reading exactly zero. It should be "
-            "essentially none."
-        ),
+        what=("The fraction of dark pixels reading exactly zero. It should be essentially none."),
         how="Counted directly in a capped-lens stack.",
         error="Exact count; no uncertainty.",
         read=(
@@ -461,8 +458,7 @@ EXPLANATIONS: dict[str, Explanation] = {
         title="Clustered hot pixels",
         group="defects",
         what=(
-            "Defective pixels that touch another defective pixel. The count that "
-            "actually matters."
+            "Defective pixels that touch another defective pixel. The count that actually matters."
         ),
         how="Connected-component analysis of the defect map.",
         error="Exact count at the stated threshold.",
@@ -524,10 +520,7 @@ EXPLANATIONS: dict[str, Explanation] = {
     "fpn_snr_ceiling": E(
         title="Fixed-pattern SNR ceiling",
         group="regimes",
-        what=(
-            "The highest signal-to-noise ratio a flat scene can reach, set "
-            "entirely by PRNU."
-        ),
+        what=("The highest signal-to-noise ratio a flat scene can reach, set entirely by PRNU."),
         how="One divided by PRNU.",
         error="Inherited from PRNU.",
         read=(
@@ -541,10 +534,7 @@ EXPLANATIONS: dict[str, Explanation] = {
     "unity_gain_db": E(
         title="Unity gain point",
         group="controls",
-        what=(
-            "The analog gain setting at which one electron moves the output by "
-            "one count."
-        ),
+        what=("The analog gain setting at which one electron moves the output by one count."),
         how="Interpolated from the system gain measured at several gain settings.",
         error="From the fit across gain points.",
         read=(
@@ -559,10 +549,7 @@ EXPLANATIONS: dict[str, Explanation] = {
     "binning_signal_ratio": E(
         title="Binning behaviour",
         group="controls",
-        what=(
-            "Whether 2x2 binning adds the four pixels' charge together or "
-            "averages them."
-        ),
+        what=("Whether 2x2 binning adds the four pixels' charge together or averages them."),
         how="The measured signal ratio between binned and unbinned flat fields.",
         error="Ratio of two well-averaged means; small.",
         read=(
@@ -648,10 +635,7 @@ EXPLANATIONS: dict[str, Explanation] = {
     "correction_decay_ratio": E(
         title="Correction stability",
         group="correction",
-        what=(
-            "How much worse a flat-field correction gets when applied later than "
-            "it was built."
-        ),
+        what=("How much worse a flat-field correction gets when applied later than it was built."),
         how=(
             "The same correction is applied to fresh frames taken after a delay, "
             "and the residual is compared."
@@ -722,15 +706,19 @@ GROUPS: list[tuple[str, str, str]] = [
     (
         "core",
         "Core response",
-        ("What the camera does with light: how counts relate to electrons, how "
-        "much it can hold, how cleanly it responds."),
+        (
+            "What the camera does with light: how counts relate to electrons, how "
+            "much it can hold, how cleanly it responds."
+        ),
     ),
     (
         "regimes",
         "Where the limits are",
-        ("Which noise source dominates at which signal level -- and therefore "
-        "which part of the operating range is limited by physics rather than by "
-        "this particular camera."),
+        (
+            "Which noise source dominates at which signal level -- and therefore "
+            "which part of the operating range is limited by physics rather than by "
+            "this particular camera."
+        ),
     ),
     (
         "dark",
@@ -740,8 +728,10 @@ GROUPS: list[tuple[str, str, str]] = [
     (
         "defects",
         "Defective pixels",
-        ("Not how many, but how they are arranged -- which is what decides "
-        "whether they can be repaired."),
+        (
+            "Not how many, but how they are arranged -- which is what decides "
+            "whether they can be repaired."
+        ),
     ),
     (
         "controls",
@@ -756,8 +746,10 @@ GROUPS: list[tuple[str, str, str]] = [
     (
         "correction",
         "After correction",
-        ("What survives dark subtraction and flat-fielding -- the figures your "
-        "system actually experiences."),
+        (
+            "What survives dark subtraction and flat-fielding -- the figures your "
+            "system actually experiences."
+        ),
     ),
     (
         "integrity",

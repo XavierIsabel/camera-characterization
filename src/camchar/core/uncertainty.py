@@ -196,9 +196,7 @@ class Estimate:
         if total_var <= 0:
             return [(t.name, 0.0, t.kind, t.note) for t in self.terms]
         ranked = sorted(self.terms, key=lambda t: t.contribution, reverse=True)
-        return [
-            (t.name, t.contribution**2 / total_var, t.kind, t.note) for t in ranked
-        ]
+        return [(t.name, t.contribution**2 / total_var, t.kind, t.note) for t in ranked]
 
     def with_status(self, status: Status, reason: str) -> Estimate:
         """Copy carrying a different precondition state."""
@@ -211,9 +209,7 @@ class Estimate:
     def add_term(self, term: ErrorTerm) -> Estimate:
         """Return a copy with one more Type A/B contribution folded in."""
         terms = (*self.terms, term)
-        return replace(
-            self, terms=terms, u=math.sqrt(sum(t.contribution**2 for t in terms))
-        )
+        return replace(self, terms=terms, u=math.sqrt(sum(t.contribution**2 for t in terms)))
 
     def format(self, sig: int = 3) -> str:
         """Human-readable ``value +/- u unit``, or the reason if not measured."""
@@ -229,9 +225,7 @@ class Estimate:
         return {
             "value": None if not math.isfinite(self.value) else self.value,
             "u": None if not math.isfinite(self.u) else self.u,
-            "relative_u": None
-            if not math.isfinite(self.relative_u)
-            else self.relative_u,
+            "relative_u": None if not math.isfinite(self.relative_u) else self.relative_u,
             "unit": self.unit,
             "status": self.status.value,
             "reason": self.reason,
@@ -388,8 +382,7 @@ def bootstrap_estimate(
     if result.n_effective < n_resamples * 0.9:
         status = Status.DEGRADED
         reason = (
-            f"only {result.n_effective}/{n_resamples} bootstrap resamples "
-            "produced a finite result"
+            f"only {result.n_effective}/{n_resamples} bootstrap resamples produced a finite result"
         )
     return Estimate.from_terms(
         value=result.point,
@@ -433,9 +426,7 @@ def bootstrap_many(
 
     results: dict[str, BootstrapResult] = {}
     for key, value in point.items():
-        samples = np.array(
-            [float(d.get(key, math.nan)) for d in draws], dtype=np.float64
-        )
+        samples = np.array([float(d.get(key, math.nan)) for d in draws], dtype=np.float64)
         results[key] = BootstrapResult(samples=samples, point=float(value))
     return results
 
@@ -464,10 +455,7 @@ def estimate_from_bootstrap(
     reason = ""
     if result.n_effective < total * 0.9:
         status = Status.DEGRADED
-        reason = (
-            f"only {result.n_effective}/{total} bootstrap resamples produced a "
-            "finite result"
-        )
+        reason = f"only {result.n_effective}/{total} bootstrap resamples produced a finite result"
     if not math.isfinite(result.point):
         status = Status.INVALID
         reason = "point estimate is not finite"

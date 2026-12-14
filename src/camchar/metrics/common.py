@@ -26,9 +26,7 @@ from numpy.typing import NDArray
 DEFAULT_ANALYSIS_FRACTION = 0.5
 
 
-def central_region(
-    frames: NDArray, fraction: float = DEFAULT_ANALYSIS_FRACTION
-) -> NDArray:
+def central_region(frames: NDArray, fraction: float = DEFAULT_ANALYSIS_FRACTION) -> NDArray:
     """Crop to the central ``fraction`` of each image dimension.
 
     Photon-transfer statistics need *uniform* illumination, and this is the
@@ -67,9 +65,7 @@ def box_blur(image: NDArray, size: int) -> NDArray[np.float64]:
     from scipy.ndimage import uniform_filter
 
     size = max(int(size) | 1, 3)
-    return uniform_filter(
-        np.asarray(image, dtype=np.float64), size=size, mode="nearest"
-    )
+    return uniform_filter(np.asarray(image, dtype=np.float64), size=size, mode="nearest")
 
 
 def field_uniformity(
@@ -280,11 +276,7 @@ def fit_low_order_surface(image: NDArray, order: int = 2) -> NDArray[np.float64]
     yn = (yy / max(rows - 1, 1)) * 2.0 - 1.0
     xn = (xx / max(cols - 1, 1)) * 2.0 - 1.0
 
-    columns = [
-        (xn**i * yn**j).ravel()
-        for i in range(order + 1)
-        for j in range(order + 1 - i)
-    ]
+    columns = [(xn**i * yn**j).ravel() for i in range(order + 1) for j in range(order + 1 - i)]
     design = np.vstack(columns).T
     coeffs, *_ = np.linalg.lstsq(design, img.ravel(), rcond=None)
     return (design @ coeffs).reshape(rows, cols)

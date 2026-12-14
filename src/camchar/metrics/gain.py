@@ -86,7 +86,9 @@ class PTCPoint:
         if self.lit.shape[0] < 2 or self.dark.shape[0] < 2:
             raise ValueError("each PTC point needs at least 2 lit and 2 dark frames")
 
-    def stats(self, fraction: float = DEFAULT_ANALYSIS_FRACTION) -> tuple[float, float, float, float]:
+    def stats(
+        self, fraction: float = DEFAULT_ANALYSIS_FRACTION
+    ) -> tuple[float, float, float, float]:
         """``(mean_lit, mean_dark, var_lit, var_dark)`` over the analysis region."""
         lit = central_region(self.lit, fraction)
         dark = central_region(self.dark, fraction)
@@ -346,8 +348,6 @@ def build_curve(dataset: PTCDataset, indices: NDArray | None = None) -> PTCCurve
     )
 
 
-
-
 def decompose_linearity(
     exposure_us: NDArray, signal_dn: NDArray, saturation_dn: float
 ) -> dict[str, float]:
@@ -476,16 +476,13 @@ def _derive_all(curve: PTCCurve, read_noise_dn: float) -> dict[str, float]:
         raise ValueError("non-positive read noise in this resample")
 
     # --- system gain: slope of variance against mean ---
-    gain, gain_intercept, _, _ = fit_line(
-        curve.signal_dn[mask], curve.photo_variance_dn2[mask]
-    )
+    gain, gain_intercept, _, _ = fit_line(curve.signal_dn[mask], curve.photo_variance_dn2[mask])
     if gain <= 0:
         raise ValueError("non-positive system gain; the sweep is not photon-limited")
 
     if not curve.reached_saturation:
         raise ValueError(
-            "the sweep never reached a response plateau, so full well is not "
-            "bracketed by the data"
+            "the sweep never reached a response plateau, so full well is not bracketed by the data"
         )
 
     saturation_dn = curve.saturation_signal_dn
@@ -571,8 +568,7 @@ def analyze(
     # Type B: quantization on both PTC axes, expressed on each metric's scale.
     quantization_on_gain = ErrorTerm(
         name="quantization",
-        contribution=(QUANTIZATION_U_DN**2)
-        / max(saturation_dn * FIT_CEILING, 1e-9),
+        contribution=(QUANTIZATION_U_DN**2) / max(saturation_dn * FIT_CEILING, 1e-9),
         kind="B",
         note="uniform 1 DN rounding on the variance axis, 1/sqrt(12)",
     )

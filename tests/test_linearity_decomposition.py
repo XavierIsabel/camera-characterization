@@ -138,11 +138,52 @@ def test_matches_the_reference_sensor():
     Rebuilt from the 2026-08-03 evening run -- 0.30 DN/us falling about 3%
     toward saturation, which a quadratic should absorb almost entirely.
     """
-    t = np.array([774, 1508, 2242, 2976, 3710, 4444, 5178, 5912, 6646, 7380,
-                  8114, 8848, 9582, 10316, 11050, 11538, 12025, 12512], float)
-    signal = np.array([237.2, 463.4, 689.8, 915.4, 1141.5, 1367.2, 1591.2,
-                       1814.0, 2035.3, 2254.7, 2472.0, 2687.5, 2902.7, 3118.5,
-                       3334.6, 3477.7, 3618.7, 3763.0], float)
+    t = np.array(
+        [
+            774,
+            1508,
+            2242,
+            2976,
+            3710,
+            4444,
+            5178,
+            5912,
+            6646,
+            7380,
+            8114,
+            8848,
+            9582,
+            10316,
+            11050,
+            11538,
+            12025,
+            12512,
+        ],
+        float,
+    )
+    signal = np.array(
+        [
+            237.2,
+            463.4,
+            689.8,
+            915.4,
+            1141.5,
+            1367.2,
+            1591.2,
+            1814.0,
+            2035.3,
+            2254.7,
+            2472.0,
+            2687.5,
+            2902.7,
+            3118.5,
+            3334.6,
+            3477.7,
+            3618.7,
+            3763.0,
+        ],
+        float,
+    )
     out = decompose_linearity(t, signal, 3968.0)
 
     assert 2.0 < out["linearity_compression_pct"] < 6.0, (
@@ -170,14 +211,12 @@ def test_quadratic_residual_never_exceeds_the_linear_one():
     against 0.69% after a line -- which reads as "irregular" and actually meant
     "the two fits were solving different problems".
     """
-    t = np.linspace(2857.0, 48125.0, 20)          # the CS505MUP1's span
+    t = np.linspace(2857.0, 48125.0, 20)  # the CS505MUP1's span
     signal = _compressive(t, 0.02)
-    signal *= 4079.0 / signal.max() * 0.95        # 5%..95% of a 4079 DN range
+    signal *= 4079.0 / signal.max() * 0.95  # 5%..95% of a 4079 DN range
     out = decompose_linearity(t, signal, 4079.0)
 
-    worst_line = max(
-        abs(out["linearity_error_min_pct"]), abs(out["linearity_error_max_pct"])
-    )
+    worst_line = max(abs(out["linearity_error_min_pct"]), abs(out["linearity_error_max_pct"]))
     assert out["linearity_residual_quadratic_pct"] <= worst_line + 1e-9, (
         f"quadratic residual {out['linearity_residual_quadratic_pct']:.3f}% "
         f"exceeds the linear one {worst_line:.3f}%"
@@ -190,9 +229,7 @@ def test_wide_dynamic_range_sweeps_stay_consistent():
         t = np.linspace(1000.0, 1000.0 * span, 24)
         s = _compressive(t, 0.03)
         out = decompose_linearity(t, s, s.max() / 0.95)
-        worst_line = max(
-            abs(out["linearity_error_min_pct"]), abs(out["linearity_error_max_pct"])
-        )
+        worst_line = max(abs(out["linearity_error_min_pct"]), abs(out["linearity_error_max_pct"]))
         assert out["linearity_residual_quadratic_pct"] <= worst_line + 1e-9, (
             f"span {span}x: quad {out['linearity_residual_quadratic_pct']:.3f}% "
             f"> line {worst_line:.3f}%"

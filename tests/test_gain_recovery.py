@@ -41,8 +41,7 @@ class TestSystemGain:
         gain = result["system_gain_dn_per_e"]
         assert gain.is_measured
         assert gain.value == pytest.approx(truth.gain_dn_per_e, rel=0.03), (
-            f"system gain {gain.format()} does not match injected "
-            f"{truth.gain_dn_per_e} DN/e-"
+            f"system gain {gain.format()} does not match injected {truth.gain_dn_per_e} DN/e-"
         )
 
     def test_stated_uncertainty_is_honest(self, ptc: PTCDataset, dark_stack, truth: SensorTruth):
@@ -59,8 +58,7 @@ class TestSystemGain:
         read_noise_dn, _ = read_noise_from_darks(dark_stack)
         gain = analyze(ptc, read_noise_dn, n_resamples=100)["system_gain_dn_per_e"]
         assert gain.relative_u < 0.05, (
-            f"system gain uncertainty {gain.relative_u:.1%} is too loose to be "
-            "a useful claim"
+            f"system gain uncertainty {gain.relative_u:.1%} is too loose to be a useful claim"
         )
 
     def test_error_budget_sums_to_total(self, ptc: PTCDataset, dark_stack):
@@ -108,6 +106,7 @@ class TestFullWellAndDynamicRange:
         assert result["dynamic_range_db"].value == pytest.approx(
             sensor.truth.dynamic_range_db, abs=1.2
         )
+
 
 class TestGainCancellation:
     """The justification for bootstrapping the chain rather than propagating
@@ -170,9 +169,7 @@ class TestGainCancellation:
         expected = raw["saturation_dn"].point / read_noise_dn.value
         assert raw["dynamic_range"].point == pytest.approx(expected, rel=1e-9)
 
-    def test_saturation_is_precise_once_taken_from_the_plateau(
-        self, ptc: PTCDataset, dark_stack
-    ):
+    def test_saturation_is_precise_once_taken_from_the_plateau(self, ptc: PTCDataset, dark_stack):
         """Locating saturation by the response plateau removes a sweep artifact.
 
         Under the variance-peak definition, saturation snapped to whichever
@@ -196,9 +193,7 @@ class TestGainCancellation:
             "contributor to full well"
         )
 
-    def test_full_well_uncertainty_is_now_dominated_by_gain(
-        self, ptc: PTCDataset, dark_stack
-    ):
+    def test_full_well_uncertainty_is_now_dominated_by_gain(self, ptc: PTCDataset, dark_stack):
         """The practical consequence, which the report lets a reader reach.
 
         Because ``full_well = saturation_DN / K`` and saturation is now the

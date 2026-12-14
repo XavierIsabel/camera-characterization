@@ -329,11 +329,11 @@ def _grab_loop(camera: Any, state: AimState, dn_max: int, black_level: float) ->
             # timer, because until it clears every other number on the page is
             # optimistic.
             clipping = stats.get("saturated_pct", 0.0) / 100.0 > CLIPPING_LIMIT
-            settled = started - last_exposure_write > (
-                0.4 if clipping else EXPOSURE_SETTLE_S
-            )
-            if stats.get("lit") and settled and _retarget_exposure(
-                streamer, stats, dn_max, black_level
+            settled = started - last_exposure_write > (0.4 if clipping else EXPOSURE_SETTLE_S)
+            if (
+                stats.get("lit")
+                and settled
+                and _retarget_exposure(streamer, stats, dn_max, black_level)
             ):
                 last_exposure_write = started
 

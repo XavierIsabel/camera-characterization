@@ -262,9 +262,7 @@ class CharacterizationRun:
         )
 
     def save(self) -> Path:
-        self.provenance.finished_utc = datetime.now(UTC).isoformat(
-            timespec="seconds"
-        )
+        self.provenance.finished_utc = datetime.now(UTC).isoformat(timespec="seconds")
         (self.directory / "manifest.json").write_text(
             json.dumps(self.manifest(), indent=2), encoding="utf-8"
         )
@@ -324,9 +322,7 @@ class CharacterizationRun:
 
         figures_path = directory / "figures.json"
         run.figures = (
-            json.loads(figures_path.read_text(encoding="utf-8"))
-            if figures_path.exists()
-            else {}
+            json.loads(figures_path.read_text(encoding="utf-8")) if figures_path.exists() else {}
         )
         run.metrics = {}
         run.gates = []

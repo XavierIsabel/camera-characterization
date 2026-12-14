@@ -52,8 +52,7 @@ class TestPolarizationMosaicTrap:
         for name, estimate in result.per_class.items():
             assert estimate.is_measured, f"class {name}: {estimate.reason}"
             assert estimate.value == pytest.approx(true_prnu_pct, rel=0.25), (
-                f"class {name} gave PRNU {estimate.format()}, expected about "
-                f"{true_prnu_pct:.2f}%"
+                f"class {name} gave PRNU {estimate.format()}, expected about {true_prnu_pct:.2f}%"
             )
 
     def test_per_class_is_far_better_than_naive(self, dofp_flat, dofp_sensor):
