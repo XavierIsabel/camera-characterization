@@ -108,8 +108,8 @@ class TestIlluminationSeparation:
         lit = sensor.frames(16, exposure_s, rate)
         dark = sensor.dark_frames(16, exposure_s)
 
-        uncorrected, _ = prnu(lit, dark, correct_illumination=False)
-        corrected, surface = prnu(lit, dark, correct_illumination=True)
+        uncorrected, _ = prnu(lit, dark, remove_lamp=False)
+        corrected, surface = prnu(lit, dark, remove_lamp=True)
 
         assert uncorrected.combined.value > 2.0, (
             "the injected lamp falloff should dominate an uncorrected PRNU"

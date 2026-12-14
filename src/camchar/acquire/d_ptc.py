@@ -480,8 +480,8 @@ class PhotonTransferBlock(Block):
             return
 
         classes = run.capabilities.pixel_classes
-        result, surface = dsnu_prnu.prnu(lit, dark, classes, correct_illumination=True)
-        uncorrected, _ = dsnu_prnu.prnu(lit, dark, classes, correct_illumination=False)
+        result, surface = dsnu_prnu.prnu(lit, dark, classes, remove_lamp=True)
+        uncorrected, _ = dsnu_prnu.prnu(lit, dark, classes, remove_lamp=False)
 
         metrics = {
             "prnu_pct": result.combined,

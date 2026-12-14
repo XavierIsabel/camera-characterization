@@ -45,10 +45,9 @@ from camchar.metrics.common import (
 )
 from camchar.metrics.frame_stack import FrameStack
 
-#: Order of the 2-D polynomial used to model the lamp's own falloff. Low enough
-#: that it cannot absorb pixel-to-pixel structure, high enough for a real
-#: diffuser profile.
-ILLUMINATION_ORDER = 2
+# A lamp's unevenness is a smooth bowl or tilt across the sensor. A degree-2 polynomial
+# follows that shape but is too stiff to follow one pixel differing from its neighbour.
+LAMP_PROFILE_ORDER = 2
 
 
 @dataclass(frozen=True)
@@ -133,7 +132,7 @@ def prnu(
     lit_frames: NDArray,
     dark_frames: NDArray,
     pixel_classes: PixelClassMap | None = None,
-    correct_illumination: bool = True,
+    remove_lamp: bool = True,
 ) -> tuple[SpatialNoiseResult, NDArray]:
     """Photo response non-uniformity, as a percentage of the mean signal.
 
@@ -156,7 +155,7 @@ def prnu(
     if lit.count < 2 or dark.count < 2:
         raise ValueError("PRNU needs at least 2 lit and 2 dark frames")
 
-    spreads, lamp = prnu_per_group(lit, dark, classes, correct_illumination)
+    spreads, lamp = prnu_per_group(lit, dark, classes, remove_lamp)
     signal = lit.mean - dark.mean
     n_pixels = signal.size // classes.n_classes
 
@@ -214,14 +213,12 @@ class Spread(NamedTuple):
 
 
 def prnu_per_group(
-    lit: FrameStack, dark: FrameStack, classes: PixelClassMap, correct_illumination: bool = True
+    lit: FrameStack, dark: FrameStack, classes: PixelClassMap, remove_lamp: bool = True
 ) -> tuple[dict[str, Spread | None], NDArray]:
     """PRNU of each pixel group, and the lamp profile that was removed."""
     signal = lit.mean - dark.mean  # light only, dark offsets removed
     lamp = (
-        fit_low_order_surface(signal, ILLUMINATION_ORDER)
-        if correct_illumination
-        else np.ones_like(signal)
+        fit_low_order_surface(signal, LAMP_PROFILE_ORDER) if remove_lamp else np.ones_like(signal)
     )
     lit_area = np.where(lamp > 0, lamp, np.nan)  # no light, nothing to divide by
     leftover_noise = lit.leftover_noise + dark.leftover_noise

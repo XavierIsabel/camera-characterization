@@ -101,11 +101,11 @@ class CorrectionEfficacyBlock(Block):
         classes = run.capabilities.pixel_classes
         gain_map = self._build_flat(flat_calib, dark_calib)
 
-        before, _ = prnu(flat_verify, dark_verify, classes, correct_illumination=True)
+        before, _ = prnu(flat_verify, dark_verify, classes, remove_lamp=True)
         corrected_frames = self._apply(flat_verify, dark_calib, gain_map)
         after, _ = prnu(
             corrected_frames, np.zeros_like(corrected_frames), classes,
-            correct_illumination=True,
+            remove_lamp=True,
         )
 
         metrics = {
