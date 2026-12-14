@@ -58,15 +58,6 @@ class Status(str, Enum):
         return self in (Status.OK, Status.DEGRADED)
 
 
-#: Order used when several inputs of differing status are combined. The worst wins.
-_STATUS_SEVERITY = {
-    Status.OK: 0,
-    Status.DEGRADED: 1,
-    Status.NOT_MEASURED: 2,
-    Status.INVALID: 3,
-}
-
-
 @dataclass(frozen=True)
 class ErrorTerm:
     """One named contribution to a metric's combined uncertainty.
@@ -198,18 +189,9 @@ class Estimate:
         ranked = sorted(self.terms, key=lambda t: t.contribution, reverse=True)
         return [(t.name, t.contribution**2 / total_var, t.kind, t.note) for t in ranked]
 
-    def with_status(self, status: Status, reason: str) -> Estimate:
-        """Copy carrying a different precondition state."""
-        return replace(self, status=status, reason=reason)
-
     def degraded(self, reason: str) -> Estimate:
         """Mark a measured value as usable but compromised, keeping value and u."""
         return replace(self, status=Status.DEGRADED, reason=reason)
-
-    def add_term(self, term: ErrorTerm) -> Estimate:
-        """Return a copy with one more Type A/B contribution folded in."""
-        terms = (*self.terms, term)
-        return replace(self, terms=terms, u=math.sqrt(sum(t.contribution**2 for t in terms)))
 
     def format(self, sig: int = 3) -> str:
         """Human-readable ``value +/- u unit``, or the reason if not measured."""
@@ -246,21 +228,6 @@ class Estimate:
         }
 
 
-def worst_status(*estimates: Estimate) -> tuple[Status, str]:
-    """The most severe status among inputs, with its reason.
-
-    Used when a derived metric depends on several measured ones: if any input
-    is INVALID the derivation is too.
-    """
-    worst = Status.OK
-    reason = ""
-    for est in estimates:
-        if _STATUS_SEVERITY[est.status] > _STATUS_SEVERITY[worst]:
-            worst = est.status
-            reason = est.reason
-    return worst, reason
-
-
 # ---------------------------------------------------------------------------
 # Bootstrap harness
 # ---------------------------------------------------------------------------
@@ -285,43 +252,10 @@ class BootstrapResult:
     def n_effective(self) -> int:
         return int(np.count_nonzero(np.isfinite(self.samples)))
 
-    def percentile(self, q: float) -> float:
-        finite = self.samples[np.isfinite(self.samples)]
-        if finite.size == 0:
-            return math.nan
-        return float(np.percentile(finite, q))
-
 
 DEFAULT_RESAMPLES = 200
-
-
-def bootstrap(
-    compute: Callable[[np.random.Generator], float],
-    n_resamples: int = DEFAULT_RESAMPLES,
-    seed: int = 0,
-) -> BootstrapResult:
-    """Re-run ``compute`` on ``n_resamples`` resamplings of its inputs.
-
-    ``compute`` receives a seeded generator and is responsible for drawing its
-    own resample (usually ``rng.integers`` over frame indices). Running the
-    *entire* derivation inside ``compute`` is the point: correlations between
-    intermediate quantities are then reproduced rather than modelled.
-
-    A resample that raises returns NaN for that draw rather than aborting the
-    run; :attr:`BootstrapResult.n_effective` reports how many survived.
-    """
-    if n_resamples < 2:
-        raise ValueError("bootstrap needs at least 2 resamples")
-    rng = np.random.default_rng(seed)
-    samples = np.empty(n_resamples, dtype=np.float64)
-    for i in range(n_resamples):
-        try:
-            samples[i] = float(compute(rng))
-        except Exception:
-            samples[i] = math.nan
-    # The point estimate uses the full, unresampled data.
-    point = float(compute(_IdentityGenerator()))  # type: ignore[arg-type]
-    return BootstrapResult(samples=samples, point=point)
+#: Below this share of resamples giving a finite result, the estimate is degraded.
+MIN_FINITE_RESAMPLE_FRACTION = 0.9
 
 
 class _IdentityGenerator:
@@ -349,52 +283,6 @@ def is_identity(rng: Any) -> bool:
     return isinstance(rng, _IdentityGenerator)
 
 
-def resample_indices(rng: Any, n: int) -> np.ndarray:
-    """Draw ``n`` indices with replacement, or ``arange(n)`` on the point pass."""
-    if is_identity(rng):
-        return np.arange(n)
-    return rng.integers(0, n, size=n)
-
-
-def bootstrap_estimate(
-    compute: Callable[[np.random.Generator], float],
-    unit: str,
-    name: str = "statistical (bootstrap)",
-    note: str = "",
-    type_b: Sequence[ErrorTerm] = (),
-    n_resamples: int = DEFAULT_RESAMPLES,
-    seed: int = 0,
-    **meta: Any,
-) -> Estimate:
-    """Bootstrap ``compute`` and package the result, folding in Type B terms."""
-    result = bootstrap(compute, n_resamples=n_resamples, seed=seed)
-    terms = [
-        ErrorTerm(
-            name=name,
-            contribution=result.u if math.isfinite(result.u) else 0.0,
-            kind="A",
-            note=note or f"spread over {result.n_effective} resamples",
-        ),
-        *type_b,
-    ]
-    status = Status.OK
-    reason = ""
-    if result.n_effective < n_resamples * 0.9:
-        status = Status.DEGRADED
-        reason = (
-            f"only {result.n_effective}/{n_resamples} bootstrap resamples produced a finite result"
-        )
-    return Estimate.from_terms(
-        value=result.point,
-        terms=terms,
-        unit=unit,
-        status=status,
-        reason=reason,
-        n_resamples=n_resamples,
-        **meta,
-    )
-
-
 def bootstrap_many(
     compute: Callable[[np.random.Generator], dict[str, float]],
     n_resamples: int = DEFAULT_RESAMPLES,
@@ -409,7 +297,9 @@ def bootstrap_many(
     automatically. Bootstrapping them separately would destroy exactly the
     correlation we need to preserve.
 
-    Keys missing from a given resample are recorded as NaN for that draw.
+    ``compute`` receives a seeded generator and draws its own resample; on the
+    final point-estimate pass it receives the identity (see :func:`is_identity`).
+    A resample that raises, or lacks a key, records NaN for that draw.
     """
     if n_resamples < 2:
         raise ValueError("bootstrap needs at least 2 resamples")
@@ -453,7 +343,7 @@ def estimate_from_bootstrap(
     ]
     status = Status.OK
     reason = ""
-    if result.n_effective < total * 0.9:
+    if result.n_effective < total * MIN_FINITE_RESAMPLE_FRACTION:
         status = Status.DEGRADED
         reason = f"only {result.n_effective}/{total} bootstrap resamples produced a finite result"
     if not math.isfinite(result.point):
