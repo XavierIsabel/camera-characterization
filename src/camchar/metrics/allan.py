@@ -194,15 +194,3 @@ def allan_deviation(
         n_samples=n,
         sample_period_s=sample_period_s,
     )
-
-
-def frames_to_series(frames: NDArray, region: tuple[slice, slice] | None = None) -> NDArray:
-    """Mean signal per frame, optionally over a sub-region.
-
-    A central region often behaves better than the full frame because it avoids
-    edge shading, but the full frame is the honest default.
-    """
-    data = as_float(frames)
-    if region is not None:
-        data = data[:, region[0], region[1]]
-    return np.mean(data, axis=(1, 2))

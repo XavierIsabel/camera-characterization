@@ -325,8 +325,3 @@ def _record_configuration_warnings(camera: Any, capabilities: Capabilities) -> N
             "misassigned; verify against the driver before trusting per-class "
             "figures"
         )
-
-
-def required_but_missing(capabilities: Capabilities, needed: list[str]) -> list[str]:
-    """Which of ``needed`` capability flags this camera lacks."""
-    return [name for name in needed if not getattr(capabilities, name, False)]
