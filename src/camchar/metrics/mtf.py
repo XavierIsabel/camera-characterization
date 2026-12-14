@@ -38,6 +38,12 @@ MIN_ANGLE_DEG = 2.0
 MAX_ANGLE_DEG = 20.0
 #: Sub-pixel bins per pixel in the oversampled edge profile.
 OVERSAMPLING = 4
+#: The finest frequency a pixel grid can represent, in cycles per pixel.
+NYQUIST_CYCLES_PER_PIXEL = 0.5
+#: Fewest samples worth transforming, in the region and in the edge profile.
+MIN_SAMPLES = 16
+#: Slanted-edge repeatability, as a fraction of MTF50.
+EDGE_FIT_REPEATABILITY = 0.03
 
 
 def slanted_edge_mtf(region: NDArray, oversampling: int = OVERSAMPLING) -> dict[str, object]:
@@ -47,7 +53,7 @@ def slanted_edge_mtf(region: NDArray, oversampling: int = OVERSAMPLING) -> dict[
     one side and the light side on the other, and no other structure.
     """
     image = as_float(region)
-    if image.ndim != 2 or min(image.shape) < 16:
+    if image.ndim != 2 or min(image.shape) < MIN_SAMPLES:
         raise ValueError("slanted-edge region must be 2-D and at least 16x16")
 
     centroids = _edge_centroids(image)
@@ -60,8 +66,8 @@ def slanted_edge_mtf(region: NDArray, oversampling: int = OVERSAMPLING) -> dict[
     angle_deg = math.degrees(math.atan(abs(slope)))
 
     # Project every pixel onto the edge normal and bin at sub-pixel resolution.
-    profile, _bin_centers = _oversampled_profile(image, slope, intercept, oversampling)
-    if profile.size < 16:
+    profile = _oversampled_profile(image, slope, intercept, oversampling)
+    if profile.size < MIN_SAMPLES:
         raise ValueError("oversampled edge profile too short to transform")
 
     # Line spread function, windowed to suppress the transform's edge artifacts.
@@ -74,7 +80,7 @@ def slanted_edge_mtf(region: NDArray, oversampling: int = OVERSAMPLING) -> dict[
     mtf = spectrum / spectrum[0]
 
     frequency = np.fft.rfftfreq(lsf.size, d=1.0 / oversampling)
-    keep = frequency <= 0.5  # beyond Nyquist the values are aliases, not signal
+    keep = frequency <= NYQUIST_CYCLES_PER_PIXEL  # beyond it: aliases, not signal
     frequency, mtf = frequency[keep], mtf[keep]
 
     return {
@@ -100,7 +106,7 @@ def _edge_centroids(image: NDArray) -> NDArray[np.float64]:
 
 def _oversampled_profile(
     image: NDArray, slope: float, intercept: float, oversampling: int
-) -> tuple[NDArray, NDArray]:
+) -> NDArray:
     """Bin every pixel by its distance from the fitted edge, at sub-pixel spacing.
 
     This is where the resolution beyond the pixel grid comes from: each row
@@ -115,8 +121,8 @@ def _oversampled_profile(
 
     low, high = float(np.min(distance)), float(np.max(distance))
     n_bins = int((high - low) * oversampling)
-    if n_bins < 16:
-        return np.array([]), np.array([])
+    if n_bins < MIN_SAMPLES:
+        return np.array([])
 
     bins = np.linspace(low, high, n_bins + 1)
     which = np.clip(np.digitize(distance, bins) - 1, 0, n_bins - 1)
@@ -129,7 +135,7 @@ def _oversampled_profile(
     if not np.all(occupied):
         centers = 0.5 * (bins[:-1] + bins[1:])
         profile = np.interp(centers, centers[occupied], profile[occupied])
-    return profile, 0.5 * (bins[:-1] + bins[1:])
+    return profile
 
 
 def _crossing(frequency: NDArray, mtf: NDArray, level: float) -> float:
@@ -160,7 +166,7 @@ def summarize(
             terms=[
                 ErrorTerm(
                     "edge fit",
-                    mtf50 * 0.03,
+                    mtf50 * EDGE_FIT_REPEATABILITY,
                     "B",
                     "slanted-edge repeatability; typically a few percent",
                 )
@@ -186,7 +192,7 @@ def summarize(
     }
 
     if pixel_pitch_um:
-        nyquist_lp_mm = 1000.0 / (2.0 * pixel_pitch_um)
+        nyquist_lp_mm = NYQUIST_CYCLES_PER_PIXEL * 1000.0 / pixel_pitch_um
         metrics["nyquist_lp_mm"] = Estimate.exact(
             nyquist_lp_mm,
             "lp/mm",
