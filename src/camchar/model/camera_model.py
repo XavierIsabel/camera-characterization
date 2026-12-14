@@ -31,7 +31,7 @@ range is limited by physics and which by the hardware.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 import numpy as np
@@ -139,15 +139,7 @@ class CameraModel:
         the correction leaves behind. The gap between this and :meth:`snr` is
         the measured value of flat-fielding for this camera.
         """
-        corrected = CameraModel(
-            read_noise_e=self.read_noise_e,
-            full_well_e=self.full_well_e,
-            dark_current_e_per_s=self.dark_current_e_per_s,
-            prnu_fraction=residual_prnu,
-            dsnu_e=0.0,
-            system_gain_dn_per_e=self.system_gain_dn_per_e,
-            bit_depth=self.bit_depth,
-        )
+        corrected = replace(self, prnu_fraction=residual_prnu, dsnu_e=0.0)
         return corrected.snr(signal_e, exposure_s)
 
     # ---- regimes -------------------------------------------------------
@@ -158,6 +150,17 @@ class CameraModel:
         components = self.noise_components_e(signal_e, exposure_s)
         strongest = max(components.items(), key=lambda item: float(item[1][0]))
         return strongest[0]  # type: ignore[return-value]
+
+    def shot_limited_band(self, exposure_s: float) -> tuple[float, float]:
+        """Signal range, in e-, where photon shot noise is the largest term.
+
+        It starts where shot noise overtakes read noise and dark shot noise,
+        and ends where the frozen pattern overtakes it, or at full well.
+        """
+        read_to_shot = self.read_noise_e**2
+        dark_equals_shot = self.dark_current_e_per_s * exposure_s
+        shot_to_fpn = 1.0 / self.prnu_fraction**2 if self.prnu_fraction > 0 else math.inf
+        return max(read_to_shot, dark_equals_shot), min(shot_to_fpn, self.full_well_e)
 
     def crossovers(self, exposure_s: float) -> dict[str, Estimate]:
         """Signal levels where the limiting noise term changes hands.
@@ -172,8 +175,7 @@ class CameraModel:
         shot_to_fpn = 1.0 / self.prnu_fraction**2 if self.prnu_fraction > 0 else math.inf
         dark_equals_shot = self.dark_current_e_per_s * exposure_s
 
-        shot_limited_low = max(read_to_shot, dark_equals_shot)
-        shot_limited_high = min(shot_to_fpn, self.full_well_e)
+        shot_limited_low, shot_limited_high = self.shot_limited_band(exposure_s)
         if shot_limited_high > shot_limited_low > 0:
             decades = math.log10(shot_limited_high / shot_limited_low)
             span_db = 20.0 * decades
@@ -229,11 +231,7 @@ class CameraModel:
     def headline_sentence(self, exposure_s: float) -> str:
         """One sentence stating where this camera is at the physics limit."""
         crossings = self.crossovers(exposure_s)
-        low = max(self.read_noise_e**2, self.dark_current_e_per_s * exposure_s)
-        high = min(
-            1.0 / self.prnu_fraction**2 if self.prnu_fraction > 0 else math.inf,
-            self.full_well_e,
-        )
+        low, high = self.shot_limited_band(exposure_s)
         span = crossings["shot_limited_span_db"].value
         total = crossings["total_range_db"].value
         if high <= low:
@@ -298,52 +296,35 @@ class Counterfactual:
 
 def counterfactuals(model: CameraModel) -> list[Counterfactual]:
     """Standard what-if variants of a measured camera."""
-    variants = [
+    return [
         Counterfactual(
             "read noise halved",
             f"{model.read_noise_e:.2f} -> {model.read_noise_e / 2:.2f} e-. Moves "
             "the faint end only; has no effect above the read/shot crossover.",
-            _replace(model, read_noise_e=model.read_noise_e / 2),
+            replace(model, read_noise_e=model.read_noise_e / 2),
         ),
         Counterfactual(
             "PRNU halved",
             f"{model.prnu_fraction * 100:.2f}% -> {model.prnu_fraction * 50:.2f}%. "
             "Raises the ceiling at the bright end; does nothing in the dark. "
             "Flat-fielding achieves the same thing without new hardware.",
-            _replace(model, prnu_fraction=model.prnu_fraction / 2),
+            replace(model, prnu_fraction=model.prnu_fraction / 2),
         ),
         Counterfactual(
             "full well doubled",
             f"{model.full_well_e:.0f} -> {model.full_well_e * 2:.0f} e-. Extends "
             "the top of the range, but only helps if the fixed-pattern ceiling "
             "is not already lower than the new limit.",
-            _replace(model, full_well_e=model.full_well_e * 2),
+            replace(model, full_well_e=model.full_well_e * 2),
         ),
         Counterfactual(
             "dark current halved",
             f"{model.dark_current_e_per_s:.1f} -> {model.dark_current_e_per_s / 2:.1f} "
             "e-/s, i.e. cooling. Only matters at exposures long enough for dark "
             "charge to compete with the signal.",
-            _replace(model, dark_current_e_per_s=model.dark_current_e_per_s / 2),
+            replace(model, dark_current_e_per_s=model.dark_current_e_per_s / 2),
         ),
     ]
-    return variants
-
-
-def _replace(model: CameraModel, **changes: float) -> CameraModel:
-    fields = {
-        "read_noise_e": model.read_noise_e,
-        "full_well_e": model.full_well_e,
-        "dark_current_e_per_s": model.dark_current_e_per_s,
-        "prnu_fraction": model.prnu_fraction,
-        "dsnu_e": model.dsnu_e,
-        "system_gain_dn_per_e": model.system_gain_dn_per_e,
-        "bit_depth": model.bit_depth,
-        "quantum_efficiency": model.quantum_efficiency,
-        "temperature_c": model.temperature_c,
-    }
-    fields.update(changes)
-    return CameraModel(**fields)  # type: ignore[arg-type]
 
 
 def averaging_floor(model: CameraModel, signal_e: float, n_frames: int) -> dict[str, float]:
