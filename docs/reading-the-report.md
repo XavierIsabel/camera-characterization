@@ -917,8 +917,8 @@ bench. Distinguishing those two is most of what characterization *is*.
 ## Paste this into a fresh conversation
 
 > I have a camera characterization report at
-> `~/projects/qlondike/qlabo/characterize/runs/Basler_acA1920-40um-22486298-20260803-180134/report.html`
-> and a study plan at `~/projects/qlondike/qlabo/characterize/docs/reading-the-report.md`.
+> `runs/Basler_acA1920-40um-22486298-20260803-180134/report.html`
+> and a study plan at `docs/reading-the-report.md`.
 >
 > Take me through it session by session, starting with Session 1. I want to
 > understand the physics, not just the numbers — build from intuition before
@@ -927,5 +927,4 @@ bench. Distinguishing those two is most of what characterization *is*.
 >
 > The camera is a Basler acA1920-40um (Sony IMX249, mono global shutter,
 > 1920×1200, 5.86 µm, 12-bit). I use it for photometric measurement and for
-> spatial imaging of samples. The design doc for the tool is at
-> `docs/superpowers/specs/2026-08-02-camera-characterization-design.md`.
+> spatial imaging of samples.
