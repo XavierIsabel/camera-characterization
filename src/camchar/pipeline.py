@@ -323,19 +323,11 @@ def build_derived_views(run: CharacterizationRun) -> None:
         )
         return
 
-    def value(name: str, default: float = 0.0) -> float:
-        estimate = run.metrics.get(name)
-        return float(estimate.value) if estimate is not None and estimate.is_measured else default
-
-    model = CameraModel(
-        read_noise_e=value("read_noise_e", 1.0),
-        full_well_e=value("full_well_e", 1.0),
-        dark_current_e_per_s=value("dark_current_e_per_s", 0.0),
-        prnu_fraction=value("prnu_pct") / 100.0,
-        dsnu_e=value("dsnu_e", 0.0),
-        system_gain_dn_per_e=value("system_gain_dn_per_e", 1.0),
+    temperature = run.metrics.get("sensor_temperature_c")
+    model = CameraModel.from_estimates(
+        run.metrics,
         bit_depth=run.capabilities.bit_depth,
-        temperature_c=value("sensor_temperature_c", float("nan")) or None,
+        temperature_c=temperature.value if temperature and temperature.is_measured else None,
     )
     run.model = model  # type: ignore[attr-defined]
 
