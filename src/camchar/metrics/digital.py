@@ -37,6 +37,18 @@ from camchar.core.uncertainty import Estimate
 #: A dark frame should essentially never touch the floor. One pixel in 100 000
 #: is already a warning; the noise distribution is being cut.
 CLIPPING_LIMIT = 1e-5
+#: Pedestal height, in dark-noise sigmas, below which clipping is close.
+MIN_HEADROOM_SIGMAS = 4.0
+#: Fewer distinct codes than this and the ramp says nothing about the converter.
+MIN_POPULATED_CODES = 16
+#: Cumulative fractions bounding the bulk of the samples (the central 99%).
+BULK_FRACTIONS = (0.005, 0.995)
+#: Bulk narrower than this share of the occupied span: outliers, not a sweep.
+MIN_BULK_SHARE_OF_SPAN = 0.2
+#: Mean count per code above which no code is expected empty by chance.
+POISSON_EMPTY_LIMIT = 20
+#: Missing codes beyond the chance expectation by this many sigmas fail the check.
+MISSING_CODE_SIGMAS = 3.0
 
 
 @dataclass(frozen=True)
@@ -201,7 +213,7 @@ def missing_codes(ramp_frames: NDArray, bit_depth: int) -> GateResult:
     counts = np.bincount(data.astype(np.int64), minlength=n_codes)[:n_codes]
 
     populated = np.nonzero(counts)[0]
-    if populated.size < 16:
+    if populated.size < MIN_POPULATED_CODES:
         return GateResult(
             name="missing ADC codes",
             passed=True,
@@ -221,10 +233,10 @@ def missing_codes(ramp_frames: NDArray, bit_depth: int) -> GateResult:
     # all its pixels across almost all of the span, whereas a dark frame keeps
     # 99% of them within a few codes of the pedestal no matter how far the
     # hottest pixel reaches.
-    bulk_low, bulk_high = _percentile_codes(counts, 0.005, 0.995)
+    bulk_low, bulk_high = _percentile_codes(counts, *BULK_FRACTIONS)
     bulk_span = max(bulk_high - bulk_low + 1, 1)
     bulk_fraction = bulk_span / occupied_span
-    if bulk_fraction < 0.2:
+    if bulk_fraction < MIN_BULK_SHARE_OF_SPAN:
         return GateResult(
             name="missing ADC codes",
             passed=True,
@@ -240,7 +252,9 @@ def missing_codes(ramp_frames: NDArray, bit_depth: int) -> GateResult:
     # Expected empty bins from Poisson counting alone, so that a thinly
     # populated ramp is not mistaken for a converter defect.
     mean_count = float(np.mean(span))
-    expected_empty = occupied_span * math.exp(-mean_count) if mean_count < 20 else 0.0
+    expected_empty = (
+        occupied_span * math.exp(-mean_count) if mean_count < POISSON_EMPTY_LIMIT else 0.0
+    )
 
     metrics = {
         "missing_codes": Estimate.exact(float(gaps), "codes"),
@@ -248,7 +262,7 @@ def missing_codes(ramp_frames: NDArray, bit_depth: int) -> GateResult:
         "missing_fraction": Estimate.exact(100.0 * gaps / occupied_span, "%"),
     }
 
-    if gaps > expected_empty + 3.0 * math.sqrt(max(expected_empty, 1.0)):
+    if gaps > expected_empty + MISSING_CODE_SIGMAS * math.sqrt(max(expected_empty, 1.0)):
         return GateResult(
             name="missing ADC codes",
             passed=False,
@@ -300,12 +314,13 @@ def black_level_clipping(dark_frames: NDArray) -> GateResult:
     mean = float(np.mean(values))
     sigma = float(np.std(values, ddof=1))
     skew = float(np.mean(((values - mean) / sigma) ** 3)) if sigma > 0 else float("nan")
+    headroom = mean / sigma if sigma > 0 else math.inf
 
     metrics = {
         "pixels_at_floor": Estimate.exact(100.0 * floor_fraction, "%"),
         "dark_skew": Estimate.exact(skew, ""),
         "dark_mean": Estimate.exact(mean, "DN"),
-        "headroom_sigmas": Estimate.exact(mean / sigma if sigma > 0 else math.inf, "sigma"),
+        "headroom_sigmas": Estimate.exact(headroom, "sigma"),
     }
 
     if floor_fraction > CLIPPING_LIMIT:
@@ -323,8 +338,7 @@ def black_level_clipping(dark_frames: NDArray) -> GateResult:
             metrics=metrics,
         )
 
-    headroom = mean / sigma if sigma > 0 else math.inf
-    if headroom < 4.0:
+    if headroom < MIN_HEADROOM_SIGMAS:
         return GateResult(
             name="black level clipping",
             passed=True,

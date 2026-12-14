@@ -35,6 +35,10 @@ from numpy.typing import NDArray
 from camchar.core.uncertainty import Estimate
 from camchar.metrics.common import as_float
 
+#: A periodogram bin this many times the white floor is structure, not chance:
+#: a chi-squared bin exceeds ~5x its mean rarely enough not to fill with noise.
+PEAK_OVER_FLOOR = 5.0
+
 
 @dataclass(frozen=True)
 class SpectrumPeak:
@@ -139,10 +143,7 @@ def _find_peaks(
     """Bins standing well above the white floor, strongest first."""
     if floor_power <= 0:
         return ()
-    # A chi-squared-distributed periodogram bin exceeds ~5x its mean by chance
-    # rarely enough that this threshold does not fill up with noise.
-    threshold = 5.0 * floor_power
-    candidates = np.nonzero(power > threshold)[0]
+    candidates = np.nonzero(power > PEAK_OVER_FLOOR * floor_power)[0]
     candidates = candidates[candidates > 0]  # DC is handled by the mean subtraction
     if candidates.size == 0:
         return ()
