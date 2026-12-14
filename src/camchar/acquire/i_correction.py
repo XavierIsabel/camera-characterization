@@ -32,8 +32,9 @@ from camchar.acquire.blocks import Applicability, Block
 from camchar.acquire.lamp import Lamp, NullLamp
 from camchar.core.run import CharacterizationRun
 from camchar.core.uncertainty import Estimate
-from camchar.metrics.common import as_float, stack_mean
+from camchar.metrics.common import as_float
 from camchar.metrics.dsnu_prnu import prnu
+from camchar.metrics.frame_stack import FrameStack
 
 
 class CorrectionEfficacyBlock(Block):
@@ -142,7 +143,7 @@ class CorrectionEfficacyBlock(Block):
     @staticmethod
     def _build_flat(flat: np.ndarray, dark: np.ndarray) -> np.ndarray:
         """Per-pixel gain map, normalized to unit mean."""
-        signal = stack_mean(as_float(flat)) - stack_mean(as_float(dark))
+        signal = FrameStack(flat).mean - FrameStack(dark).mean
         mean = float(np.mean(signal))
         if mean <= 0:
             return np.ones_like(signal)
@@ -152,8 +153,7 @@ class CorrectionEfficacyBlock(Block):
 
     @staticmethod
     def _apply(frames: np.ndarray, dark: np.ndarray, gain_map: np.ndarray) -> np.ndarray:
-        corrected = (as_float(frames) - stack_mean(as_float(dark))) / gain_map
-        return corrected
+        return (as_float(frames) - FrameStack(dark).mean) / gain_map
 
     def _analyze_decay(
         self, run: CharacterizationRun, gain_map: np.ndarray, classes

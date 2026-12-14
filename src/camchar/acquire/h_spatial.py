@@ -22,7 +22,9 @@ from camchar.acquire.blocks import Block
 from camchar.core.run import CharacterizationRun
 from camchar.core.uncertainty import Estimate
 from camchar.metrics import defects, mtf
-from camchar.metrics.common import as_float, fit_low_order_surface, stack_mean
+from camchar.metrics.common import fit_low_order_surface
+from camchar.metrics.dsnu_prnu import LAMP_PROFILE_ORDER
+from camchar.metrics.frame_stack import FrameStack
 
 
 class SpatialBlock(Block):
@@ -92,8 +94,8 @@ class SpatialBlock(Block):
             )
             return
 
-        signal = stack_mean(as_float(lit)) - stack_mean(as_float(dark))
-        surface = fit_low_order_surface(signal, order=2)
+        signal = FrameStack(lit).mean - FrameStack(dark).mean
+        surface = fit_low_order_surface(signal, LAMP_PROFILE_ORDER)
         mean = float(np.mean(surface))
         if mean <= 0:
             return
@@ -120,7 +122,7 @@ class SpatialBlock(Block):
             dark = run.load_frames("c_dark", "dark_min")
         except FileNotFoundError:
             return
-        dead = defects.find_dead_pixels(stack_mean(as_float(lit)), stack_mean(as_float(dark)))
+        dead = defects.find_dead_pixels(FrameStack(lit).mean, FrameStack(dark).mean)
         run.add_metrics(dead.summary())
         run.add_figure("defects_dead", dead.to_dict())
 
