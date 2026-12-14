@@ -42,6 +42,7 @@ from camchar.metrics.common import (
     stack_mean,
     stack_temporal_variance,
 )
+from camchar.metrics.frame_stack import FrameStack
 
 #: Order of the 2-D polynomial used to model the lamp's own falloff. Low enough
 #: that it cannot absorb pixel-to-pixel structure, high enough for a real
@@ -151,52 +152,31 @@ def prnu(
     raw and corrected figures are reported, and the surface with them.
     """
     classes = pixel_classes or PixelClassMap.mono()
-    lit = classes.crop_to_period(as_float(lit_frames))
-    dark = classes.crop_to_period(as_float(dark_frames))
-    n_lit, n_dark = lit.shape[0], dark.shape[0]
-    if n_lit < 2 or n_dark < 2:
+    lit = FrameStack(classes.crop_to_period(lit_frames))
+    dark = FrameStack(classes.crop_to_period(dark_frames))
+    if lit.count < 2 or dark.count < 2:
         raise ValueError("PRNU needs at least 2 lit and 2 dark frames")
 
-    signal = stack_mean(lit) - stack_mean(dark)
-    surface = (
-        fit_low_order_surface(signal, order=ILLUMINATION_ORDER)
-        if correct_illumination
-        else np.ones_like(signal)
-    )
+    signal = lit.mean - dark.mean  # light only: each pixel's dark offset removed
+    lamp = smooth_lamp_profile(signal) if correct_illumination else np.ones_like(signal)
+    leftover_noise = lit.leftover_noise + dark.leftover_noise
 
     per_class: dict[str, Estimate] = {}
     fractions: list[float] = []
-    for pixel_class in classes:
-        sub_signal = pixel_class.extract(signal)
-        sub_surface = pixel_class.extract(surface)
-        temporal_lit = float(np.mean(np.var(pixel_class.extract(lit), axis=0, ddof=1)))
-        temporal_dark = float(np.mean(np.var(pixel_class.extract(dark), axis=0, ddof=1)))
-        temporal_residue = temporal_lit / n_lit + temporal_dark / n_dark
-
-        mean_signal = float(np.mean(sub_signal))
-        if mean_signal <= 0:
-            per_class[pixel_class.name] = Estimate.invalid(
+    for group in classes:  # one group on mono, four on colour or polarization
+        response = group.extract(signal)
+        if response.mean() <= 0:
+            per_class[group.name] = Estimate.invalid(
                 "%", "mean signal is not positive; the flat field is unlit or clipped"
             )
             continue
-
-        if correct_illumination:
-            # Flatten by the fitted surface, rescaled so the mean is preserved.
-            scale = np.where(np.abs(sub_surface) > 1e-12, sub_surface, np.nan)
-            flattened = sub_signal / scale * float(np.nanmean(scale))
-        else:
-            flattened = sub_signal
-
-        variance = spatial_variance_corrected(flattened, temporal_residue, 1)
-        fraction = math.sqrt(max(variance, 0.0)) / mean_signal
+        sensor_only = remove_lamp(response, group.extract(lamp))
+        noise = float(np.mean(group.extract(leftover_noise)))
+        fixed_variance = sample_variance(sensor_only) - noise
+        fraction = math.sqrt(max(fixed_variance, 0.0)) / response.mean()
         fractions.append(fraction)
-
-        per_class[pixel_class.name] = _prnu_estimate(
-            fraction,
-            variance,
-            temporal_residue,
-            sub_signal.size,
-            label=f"PRNU, class {pixel_class.name}",
+        per_class[group.name] = _prnu_estimate(
+            fraction, fixed_variance, noise, response.size, label=f"PRNU, class {group.name}"
         )
 
     combined_fraction = float(np.mean(fractions)) if fractions else math.nan
@@ -227,8 +207,33 @@ def prnu(
     )
     return (
         SpatialNoiseResult(per_class=per_class, combined=combined, cross_class_spread=cross),
-        surface,
+        lamp,
     )
+
+
+def smooth_lamp_profile(signal: NDArray) -> NDArray[np.float64]:
+    """The lamp's own unevenness: a smooth surface fitted through the image.
+
+    A lamp varies slowly across the sensor; the sensor's pixels differ from one
+    pixel to the next. A low-order surface follows the first and cannot follow
+    the second, so it captures the lamp alone.
+    """
+    return fit_low_order_surface(signal, order=ILLUMINATION_ORDER)
+
+
+def remove_lamp(response: NDArray, lamp: NDArray) -> NDArray[np.float64]:
+    """Divide out the lamp's profile, keeping the overall brightness unchanged.
+
+    Where the fitted lamp is not positive there is no light to divide by, so
+    those pixels become NaN and drop out instead of exploding to infinity.
+    """
+    lit_area = np.where(lamp > 0, lamp, np.nan)
+    return response / lit_area * np.nanmean(lit_area)
+
+
+def sample_variance(values: NDArray) -> float:
+    """Variance between values, divided by n - 1 because the mean came from the same values."""
+    return float(np.var(values, ddof=1))
 
 
 def prnu_naive_across_classes(lit_frames: NDArray, dark_frames: NDArray) -> float:
