@@ -22,8 +22,21 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import NDArray
 
+from camchar.metrics.frame_stack import FrameStack
+
 #: Fraction of each image dimension used for photon-transfer statistics.
 DEFAULT_ANALYSIS_FRACTION = 0.5
+
+#: Blur window for the uniformity check, as a fraction of the region's height:
+#: wide enough to average PRNU away, narrow next to lamp structure.
+BLUR_WINDOW_DIVISOR = 16
+#: Smallest blur window in pixels, so a small sensor still averages PRNU away.
+MIN_BLUR_WINDOW_PX = 15
+#: Percentiles bounding the uniformity range: a robust stand-in for min and max.
+UNIFORMITY_PERCENTILES = (1.0, 99.0)
+
+#: Scales a median absolute deviation to a standard deviation for Gaussian data.
+MAD_TO_SIGMA = 1.4826
 
 
 def central_region(frames: NDArray, fraction: float = DEFAULT_ANALYSIS_FRACTION) -> NDArray:
@@ -72,7 +85,6 @@ def field_uniformity(
     lit: NDArray,
     dark: NDArray | None = None,
     fraction: float = DEFAULT_ANALYSIS_FRACTION,
-    blur_divisor: int = 16,
 ) -> float:
     """Peak-to-peak illumination variation as a fraction of the mean *signal*.
 
@@ -109,9 +121,9 @@ def field_uniformity(
     profile it is within a few percent of the true peak-to-peak, because a
     smooth gradient puts almost none of its range in the outer percentiles.
     """
-    signal = stack_mean(as_float(central_region(lit, fraction)))
+    signal = FrameStack(central_region(lit, fraction)).mean
     if dark is not None:
-        signal = signal - stack_mean(as_float(central_region(dark, fraction)))
+        signal = signal - FrameStack(central_region(dark, fraction)).mean
 
     # The window needs an absolute floor as well as a relative size. PRNU is a
     # pixel-scale phenomenon and lamp structure is a field-scale one, so what
@@ -119,12 +131,13 @@ def field_uniformity(
     # of the frame it covers. A sixteenth of a 1200-row sensor is 37 px and
     # suppresses PRNU 37-fold, but a sixteenth of a small sensor is 6 px and
     # leaves enough through to read as lamp structure.
-    window = max(signal.shape[0] // blur_divisor, min(15, signal.shape[0]))
+    rows = signal.shape[0]
+    window = max(rows // BLUR_WINDOW_DIVISOR, min(MIN_BLUR_WINDOW_PX, rows))
     blurred = box_blur(signal, size=window)
     mean = float(np.mean(blurred))
     if mean <= 0:
         return float("nan")
-    low, high = np.percentile(blurred, [1.0, 99.0])
+    low, high = np.percentile(blurred, UNIFORMITY_PERCENTILES)
     return float((high - low) / mean)
 
 
@@ -145,61 +158,6 @@ def pair_temporal_variance(a: NDArray, b: NDArray) -> float:
     """
     diff = as_float(a) - as_float(b)
     return float(np.var(diff, ddof=1) / 2.0)
-
-
-def pair_temporal_variance_map(a: NDArray, b: NDArray) -> NDArray[np.float64]:
-    """Per-pixel squared temporal deviation from a single frame pair.
-
-    Very noisy per pixel (one degree of freedom); useful only when averaged or
-    when hunting outliers.
-    """
-    diff = as_float(a) - as_float(b)
-    return diff**2 / 2.0
-
-
-def stack_mean(frames: NDArray) -> NDArray[np.float64]:
-    """Per-pixel mean over a stack of shape ``(L, H, W)``."""
-    return np.mean(as_float(frames), axis=0)
-
-
-def stack_temporal_variance(frames: NDArray) -> float:
-    """Spatially averaged temporal variance of a single frame from a stack.
-
-    Uses the per-pixel variance over the stack axis, then averages over pixels,
-    so fixed pattern never enters.
-    """
-    arr = as_float(frames)
-    if arr.shape[0] < 2:
-        raise ValueError("need at least 2 frames for a temporal variance")
-    return float(np.mean(np.var(arr, axis=0, ddof=1)))
-
-
-def per_pixel_temporal_sigma(frames: NDArray) -> NDArray[np.float64]:
-    """Per-pixel temporal standard deviation over a stack of shape ``(L, H, W)``.
-
-    This is what reveals RTS pixels: on a well-behaved sensor the histogram of
-    this map is tight, and a heavy right tail means a subpopulation of pixels
-    is switching between discrete levels rather than sitting in Gaussian noise.
-    """
-    arr = as_float(frames)
-    if arr.shape[0] < 2:
-        raise ValueError("need at least 2 frames for a temporal sigma")
-    return np.std(arr, axis=0, ddof=1)
-
-
-def spatial_variance_corrected(
-    mean_frame: NDArray, temporal_variance: float, n_frames: int
-) -> float:
-    """Fixed-pattern spatial variance, with the residual temporal part removed.
-
-    ``var(mean_frame) - temporal_variance / n_frames``. Can come out slightly
-    negative when the true fixed pattern is near zero; callers clamp at zero and
-    should flag it, because a negative result means the correction is doing all
-    the work and the measurement has no headroom.
-    """
-    if n_frames < 1:
-        raise ValueError("n_frames must be >= 1")
-    return float(np.var(as_float(mean_frame), ddof=1) - temporal_variance / n_frames)
 
 
 def fit_line(
@@ -235,13 +193,12 @@ def robust_sigma(values: NDArray) -> float:
     """Standard deviation estimated from the median absolute deviation.
 
     Immune to the outliers we are usually trying to *find* (hot pixels,
-    defects), so it gives an honest baseline to compare them against. The
-    1.4826 factor makes it agree with the standard deviation for Gaussian data.
+    defects), so it gives an honest baseline to compare them against.
     """
     arr = as_float(values).ravel()
     median = float(np.median(arr))
     mad = float(np.median(np.abs(arr - median)))
-    return 1.4826 * mad
+    return MAD_TO_SIGMA * mad
 
 
 def excess_kurtosis(values: NDArray) -> float:
