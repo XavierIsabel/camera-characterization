@@ -24,7 +24,8 @@ pedestal, the dark current, and the read noise, leaving only the photo signal.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import NamedTuple
 
 import numpy as np
 from numpy.typing import NDArray
@@ -48,10 +49,8 @@ from camchar.metrics.common import (
     fit_line,
     pair_mean,
     pair_temporal_variance,
-    stack_temporal_variance,
 )
-
-__all__ = ["DEFAULT_ANALYSIS_FRACTION", "central_region", "field_uniformity"]
+from camchar.metrics.frame_stack import FrameStack
 
 #: EMVA-style fit ceiling: below 70% of saturation the response is still
 #: linear enough that the slope means what we claim it means.
@@ -59,17 +58,63 @@ FIT_CEILING = 0.70
 #: Linearity is assessed over the central part of the range, away from the
 #: read-noise floor at the bottom and the onset of saturation at the top.
 LINEARITY_RANGE = (0.05, 0.95)
-
-
-#: ``DEFAULT_ANALYSIS_FRACTION`` is imported from metrics.common above, beside
-#: :func:`central_region` which documents why it is not 1.0.
+#: Deviation from a straight line, in percent, still counted as linear.
+LINEARITY_TOLERANCE_PCT = 1.0
+#: ``central_region`` fraction that keeps every pixel.
+WHOLE_FRAME = 1.0
 #: Illumination non-uniformity above which full well is reported as biased low.
 UNIFORMITY_LIMIT = 0.03
+#: Rungs whose signal is within this fraction of the brightest are on the plateau.
+PLATEAU_FRACTION = 0.99
+#: A rung whose variance fell below this fraction of the sweep's peak is past the knee.
+PAST_KNEE_VARIANCE_FRACTION = 0.5
+#: Around a smooth variance peak every neighbour keeps at least this fraction of
+#: it; a collapse below is a hard clip, where a parabola would land badly low.
+SMOOTH_PEAK_FRACTION = 0.3
+#: Read noise below this, in DN, is finer than the ADC can resolve.
+MIN_RESOLVED_READ_NOISE_DN = 0.5
+#: Share of the quantization correction carried as its own uncertainty.
+QUANTIZATION_MODEL_U_FRACTION = 0.1
+
+#: The linearity figures a drifting lamp biases.
+LINEARITY_KEYS = (
+    "linearity_error_min_pct",
+    "linearity_error_max_pct",
+    "linearity_compression_pct",
+    "linearity_residual_quadratic_pct",
+)
+
+UNITS = {
+    "system_gain_dn_per_e": "DN/e-",
+    "ptc_intercept_dn2": "DN^2",
+    "saturation_dn": "DN",
+    "saturation_knee_dn": "DN",
+    "full_well_e": "e-",
+    "read_noise_e": "e-",
+    "dynamic_range": "x",
+    "dynamic_range_db": "dB",
+    "sensitivity_threshold_e": "e-",
+    "snr_max": "x",
+    "linearity_error_min_pct": "%",
+    "linearity_error_max_pct": "%",
+    "linearity_compression_pct": "%",
+    "linearity_residual_quadratic_pct": "%",
+    "linearity_range_1pct_frac": "",
+}
 
 
-# central_region moved to metrics.common so the uniformity estimator can
-# live beside it without a circular import. Re-exported here: bench.py and
-# aim.py import it from this module.
+class PointStats(NamedTuple):
+    """Photon-transfer statistics of one rung, in DN, from its first two frames."""
+
+    mean_lit: float
+    mean_dark: float
+    var_lit: float  # temporal variance of a single lit frame
+    var_dark: float
+
+    @property
+    def signal(self) -> float:
+        """Light only: the dark offset removed."""
+        return self.mean_lit - self.mean_dark
 
 
 @dataclass(frozen=True)
@@ -79,6 +124,9 @@ class PTCPoint:
     exposure_us: float
     lit: NDArray  # (L, H, W), L >= 2
     dark: NDArray  # (L, H, W), L >= 2
+    _stats: dict[float, PointStats] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         if self.lit.ndim != 3 or self.dark.ndim != 3:
@@ -86,34 +134,22 @@ class PTCPoint:
         if self.lit.shape[0] < 2 or self.dark.shape[0] < 2:
             raise ValueError("each PTC point needs at least 2 lit and 2 dark frames")
 
-    def stats(
-        self, fraction: float = DEFAULT_ANALYSIS_FRACTION
-    ) -> tuple[float, float, float, float]:
-        """``(mean_lit, mean_dark, var_lit, var_dark)`` over the analysis region."""
-        lit = central_region(self.lit, fraction)
-        dark = central_region(self.dark, fraction)
-        return (
-            pair_mean(lit[0], lit[1]),
-            pair_mean(dark[0], dark[1]),
-            pair_temporal_variance(lit[0], lit[1]),
-            pair_temporal_variance(dark[0], dark[1]),
-        )
+    def stats(self, fraction: float = DEFAULT_ANALYSIS_FRACTION) -> PointStats:
+        """Statistics over the central ``fraction`` of the frame (1.0: all of it).
 
-    @property
-    def mean_lit(self) -> float:
-        return pair_mean(self.lit[0], self.lit[1])
-
-    @property
-    def mean_dark(self) -> float:
-        return pair_mean(self.dark[0], self.dark[1])
-
-    @property
-    def var_lit(self) -> float:
-        return pair_temporal_variance(self.lit[0], self.lit[1])
-
-    @property
-    def var_dark(self) -> float:
-        return pair_temporal_variance(self.dark[0], self.dark[1])
+        Computed once per fraction: the bootstrap asks for the same rung
+        hundreds of times.
+        """
+        if fraction not in self._stats:
+            lit = central_region(self.lit, fraction)
+            dark = central_region(self.dark, fraction)
+            self._stats[fraction] = PointStats(
+                mean_lit=pair_mean(lit[0], lit[1]),
+                mean_dark=pair_mean(dark[0], dark[1]),
+                var_lit=pair_temporal_variance(lit[0], lit[1]),
+                var_dark=pair_temporal_variance(dark[0], dark[1]),
+            )
+        return self._stats[fraction]
 
 
 @dataclass(frozen=True)
@@ -151,46 +187,23 @@ class PTCDataset:
         it the pedestal inflates the denominator and the same field reads
         flatter at shorter exposures.
         """
-        # Reject saturated rungs by the variance turnover, not by an absolute
-        # variance floor.
-        #
-        # The previous guard was `var_lit > 1.0`. That does not work, for two
-        # compounding reasons. At saturation the temporal variance collapses
-        # but does not vanish -- on a synthetic sweep it lands near 3.5 DN^2,
-        # comfortably over the threshold. And the sensor saturates at *full
-        # well*, which can sit well below the ADC ceiling (3866 DN against a
-        # 4095 ceiling here), so testing pixels against ``dn_max`` misses it
-        # too.
-        #
-        # The brightest "unsaturated" rung was therefore a fully clipped one,
-        # and a clipped frame is flat by construction: the measured uniformity
-        # came back 0.07% for a field that genuinely varied by 5%. A uniformity
-        # check that reports flat *because* the field is clipping is worse than
-        # no check at all.
-        #
-        # The turnover of the variance is what locates full well everywhere
-        # else in this module, so use the same signal here: a rung whose
-        # variance has fallen far below the sweep's peak is past the knee.
-        # Dim rungs fail this too, which is harmless -- we want the brightest
-        # surviving rung, and it is never the dim end.
-        variances = [p.stats(self.analysis_fraction)[2] for p in self.points]
-        peak_variance = max(variances) if variances else 0.0
-        floor = 0.5 * peak_variance
-
-        best, best_signal = None, -1.0
-        for point, var_lit in zip(self.points, variances, strict=True):
-            mean_lit, mean_dark, _, _ = point.stats(self.analysis_fraction)
-            signal = mean_lit - mean_dark
-            if signal > best_signal and var_lit >= floor:
-                best, best_signal = point, signal
-        if best is None or best_signal <= 0:
+        # Saturated rungs are rejected by the variance turnover, as full well
+        # is everywhere else in this module. An absolute check fails: at
+        # saturation the variance collapses but does not vanish, and full well
+        # can sit well below the ADC ceiling. A clipped frame is flat by
+        # construction, so picking one would report a 5% field as 0.07%.
+        stats = [point.stats(self.analysis_fraction) for point in self.points]
+        floor = PAST_KNEE_VARIANCE_FRACTION * max(rung.var_lit for rung in stats)
+        responding = [
+            (rung.signal, point)
+            for point, rung in zip(self.points, stats, strict=True)
+            if rung.var_lit >= floor
+        ]
+        best_signal, best = max(responding, key=lambda candidate: candidate[0])
+        if best_signal <= 0:
             return float("nan")
 
         return field_uniformity(best.lit, best.dark, self.analysis_fraction)
-
-    @property
-    def dn_max(self) -> int:
-        return (1 << self.bit_depth) - 1
 
     def source_drift_fraction(self) -> float | None:
         """Fractional change in signal between the first point and its revisit.
@@ -200,9 +213,8 @@ class PTCDataset:
         """
         if self.revisit is None:
             return None
-        first = self.points[0]
-        original = first.mean_lit - first.mean_dark
-        repeated = self.revisit.mean_lit - self.revisit.mean_dark
+        original = self.points[0].stats(WHOLE_FRAME).signal
+        repeated = self.revisit.stats(WHOLE_FRAME).signal
         if original <= 0:
             return None
         return float((repeated - original) / original)
@@ -216,7 +228,6 @@ class PTCCurve:
     signal_dn: NDArray  # mean lit - mean dark
     photo_variance_dn2: NDArray  # temporal var lit - temporal var dark
     total_variance_dn2: NDArray  # temporal var lit, uncorrected
-    dark_variance_dn2: NDArray
     saturation_index: int
 
     @property
@@ -234,7 +245,7 @@ class PTCCurve:
         peak = float(np.max(self.signal_dn))
         if peak <= 0:
             return np.array([], dtype=int)
-        return np.nonzero(self.signal_dn >= 0.99 * peak)[0]
+        return np.nonzero(self.signal_dn >= PLATEAU_FRACTION * peak)[0]
 
     @property
     def variance_peak_signal_dn(self) -> float:
@@ -259,9 +270,7 @@ class PTCCurve:
             x.size >= 3
             and np.all(np.diff(x) > 0)
             and peak_variance > 0
-            # Every neighbour must still be within a factor of ~3 of the peak.
-            # A collapse to a few percent is a cliff, not a parabola.
-            and float(np.min(y)) > 0.3 * peak_variance
+            and float(np.min(y)) > SMOOTH_PEAK_FRACTION * peak_variance
         )
         if smooth:
             quadratic, linear, _ = np.polyfit(x, y, 2)
@@ -308,43 +317,22 @@ def build_curve(dataset: PTCDataset, indices: NDArray | None = None) -> PTCCurve
     ``indices`` selects (possibly with repetition) which sweep points to use --
     that is how the bootstrap resamples the curve.
     """
-    points = dataset.points
-    order = np.arange(len(points)) if indices is None else np.asarray(indices)
+    order = np.arange(len(dataset.points)) if indices is None else np.asarray(indices)
+    points = [dataset.points[int(i)] for i in order]
+    # Sorted by exposure so the curve is monotonic in the independent variable,
+    # however the resample scrambled it.
+    by_exposure = np.argsort([point.exposure_us for point in points], kind="stable")
+    points = [points[i] for i in by_exposure]
+    stats = [point.stats(dataset.analysis_fraction) for point in points]
 
-    exposure, signal, photo_var, total_var, dark_var = [], [], [], [], []
-    for i in order:
-        point = points[int(i)]
-        mean_lit, mean_dark, var_lit, var_dark = point.stats(dataset.analysis_fraction)
-        exposure.append(point.exposure_us)
-        signal.append(mean_lit - mean_dark)
-        photo_var.append(var_lit - var_dark)
-        total_var.append(var_lit)
-        dark_var.append(var_dark)
-
-    exposure_a = np.array(exposure, dtype=np.float64)
-    signal_a = np.array(signal, dtype=np.float64)
-    photo_var_a = np.array(photo_var, dtype=np.float64)
-    total_var_a = np.array(total_var, dtype=np.float64)
-    dark_var_a = np.array(dark_var, dtype=np.float64)
-
-    # Sort by exposure so the curve is monotonic in the independent variable,
-    # regardless of how the resample scrambled it.
-    sort = np.argsort(exposure_a, kind="stable")
-    exposure_a, signal_a = exposure_a[sort], signal_a[sort]
-    photo_var_a, total_var_a, dark_var_a = (
-        photo_var_a[sort],
-        total_var_a[sort],
-        dark_var_a[sort],
-    )
-
-    saturation_index = int(np.argmax(total_var_a))
+    var_lit = np.array([rung.var_lit for rung in stats])
+    var_dark = np.array([rung.var_dark for rung in stats])
     return PTCCurve(
-        exposure_us=exposure_a,
-        signal_dn=signal_a,
-        photo_variance_dn2=photo_var_a,
-        total_variance_dn2=total_var_a,
-        dark_variance_dn2=dark_var_a,
-        saturation_index=saturation_index,
+        exposure_us=np.array([point.exposure_us for point in points], dtype=np.float64),
+        signal_dn=np.array([rung.signal for rung in stats]),
+        photo_variance_dn2=var_lit - var_dark,
+        total_variance_dn2=var_lit,
+        saturation_index=int(np.argmax(var_lit)),
     )
 
 
@@ -454,7 +442,7 @@ def decompose_linearity(
     best = 0.0
     for stop in range(3, t.size + 1):
         dev = line_residual_pct(t[:stop], s[:stop])
-        if dev.size and np.max(np.abs(dev)) <= 1.0:
+        if dev.size and np.max(np.abs(dev)) <= LINEARITY_TOLERANCE_PCT:
             best = float(s[stop - 1] / saturation_dn)
     out["linearity_range_1pct_frac"] = best
     return out
@@ -574,52 +562,28 @@ def analyze(
     )
 
     # Type B: measured lamp drift, applied where it actually bites.
-    drift_terms: dict[str, list[ErrorTerm]] = {}
+    drift_on_linearity: list[ErrorTerm] = []
     if drift is not None and abs(drift) > 0:
-        for key, scale in (
-            ("linearity_error_min_pct", 100.0),
-            ("linearity_error_max_pct", 100.0),
-            ("linearity_compression_pct", 100.0),
-            ("linearity_residual_quadratic_pct", 100.0),
-        ):
-            drift_terms[key] = [
-                ErrorTerm(
-                    name="source drift (measured)",
-                    contribution=abs(drift) * scale,
-                    kind="B",
-                    note=(
-                        f"lamp changed by {drift * 100:+.2f}% between the first "
-                        "sweep point and its revisit at the end"
-                    ),
-                )
-            ]
-
-    units = {
-        "system_gain_dn_per_e": "DN/e-",
-        "ptc_intercept_dn2": "DN^2",
-        "saturation_dn": "DN",
-        "saturation_knee_dn": "DN",
-        "full_well_e": "e-",
-        "read_noise_e": "e-",
-        "dynamic_range": "x",
-        "dynamic_range_db": "dB",
-        "sensitivity_threshold_e": "e-",
-        "snr_max": "x",
-        "linearity_error_min_pct": "%",
-        "linearity_error_max_pct": "%",
-        "linearity_compression_pct": "%",
-        "linearity_residual_quadratic_pct": "%",
-        "linearity_range_1pct_frac": "",
-    }
+        drift_on_linearity.append(
+            ErrorTerm(
+                name="source drift (measured)",
+                contribution=abs(drift) * 100.0,
+                kind="B",
+                note=(
+                    f"lamp changed by {drift * 100:+.2f}% between the first "
+                    "sweep point and its revisit at the end"
+                ),
+            )
+        )
 
     estimates: dict[str, Estimate] = {}
     for key, result in results.items():
-        type_b = list(drift_terms.get(key, []))
+        type_b = list(drift_on_linearity) if key in LINEARITY_KEYS else []
         if key == "system_gain_dn_per_e":
             type_b.append(quantization_on_gain)
         estimates[key] = estimate_from_bootstrap(
             result,
-            unit=units.get(key, ""),
+            unit=UNITS.get(key, ""),
             type_b=type_b,
             n_resamples=n_resamples,
             fit_points=int(np.count_nonzero(curve.fit_mask())),
@@ -627,12 +591,7 @@ def analyze(
         )
 
     if drift is None:
-        for key in (
-            "linearity_error_min_pct",
-            "linearity_error_max_pct",
-            "linearity_compression_pct",
-            "linearity_residual_quadratic_pct",
-        ):
+        for key in LINEARITY_KEYS:
             estimates[key] = estimates[key].degraded(
                 "no revisit point in the sweep, so lamp drift is unquantified "
                 "and not included in this uncertainty"
@@ -748,9 +707,12 @@ def read_noise_from_darks(
     uncertainty, which usually dominates it -- exactly the kind of thing the
     ranked error budget is there to make visible.
     """
-    measured_variance = stack_temporal_variance(dark_stack)
-    n_frames = dark_stack.shape[0]
-    n_pixels = int(np.prod(dark_stack.shape[1:]))
+    darks = FrameStack(dark_stack)
+    if darks.count < 2:
+        raise ValueError("need at least 2 frames for a temporal variance")
+    measured_variance = float(np.mean(darks.noise_variance))
+    n_frames = darks.count
+    n_pixels = darks.mean.size
 
     # Rounding to integer DN adds a known 1/12 DN^2 of variance on top of the
     # sensor's own noise. That is a bias, not an uncertainty, so it is
@@ -765,9 +727,11 @@ def read_noise_from_darks(
     dof = max((n_frames - 1) * n_pixels, 1)
     stat_u = sigma_dn / math.sqrt(2.0 * dof)
 
-    # 10% of the correction itself: negligible when the noise is well sampled,
-    # and growing exactly when the model starts to fail.
-    quantization_u = 0.1 * QUANTIZATION_U_DN**2 / max(2.0 * sigma_dn, 1e-9)
+    # A share of the correction itself: negligible when the noise is well
+    # sampled, and growing exactly when the model starts to fail.
+    quantization_u = (
+        QUANTIZATION_MODEL_U_FRACTION * QUANTIZATION_U_DN**2 / max(2.0 * sigma_dn, 1e-9)
+    )
 
     dn_estimate = Estimate.from_terms(
         value=sigma_dn,
@@ -785,7 +749,7 @@ def read_noise_from_darks(
         measured_variance_dn2=measured_variance,
     )
 
-    if sigma_dn < 0.5:
+    if sigma_dn < MIN_RESOLVED_READ_NOISE_DN:
         dn_estimate = dn_estimate.degraded(
             f"read noise is {sigma_dn:.2f} DN, below half a quantization step. "
             "The ADC cannot resolve the noise it is measuring, so this figure "

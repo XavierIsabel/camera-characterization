@@ -66,7 +66,7 @@ def test_uniformity_is_independent_of_exposure_level():
     near saturation is what produced the phantom 3x drift.
     """
     dataset = _dataset(offset_dn=200.0)
-    points = sorted(dataset.points, key=lambda p: p.mean_lit)
+    points = sorted(dataset.points, key=lambda p: p.stats(1.0).mean_lit)
     faint, bright = points[1], points[-3]
 
     u_faint = field_uniformity(faint.lit, faint.dark)
@@ -74,7 +74,7 @@ def test_uniformity_is_independent_of_exposure_level():
 
     assert u_faint == pytest.approx(u_bright, rel=0.20), (
         f"uniformity drifted with exposure: {u_faint:.4f} at "
-        f"{faint.mean_lit:.0f} DN vs {u_bright:.4f} at {bright.mean_lit:.0f} DN"
+        f"{faint.stats(1.0).mean_lit:.0f} DN vs {u_bright:.4f} at {bright.stats(1.0).mean_lit:.0f} DN"
     )
 
 

@@ -31,8 +31,7 @@ from typing import Any
 import numpy as np
 
 from camchar.acquire.lamp import Lamp
-from camchar.metrics.common import field_uniformity
-from camchar.metrics.gain import central_region
+from camchar.metrics.common import central_region, field_uniformity
 
 #: Exposure below which the lamp is too bright to sweep comfortably.
 MIN_SATURATION_US = 2_000
