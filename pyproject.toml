@@ -1,7 +1,10 @@
 [project]
 name = "camchar"
 version = "0.1.0"
-description = "Camera characterization: measure a camera's limits, show the decomposition, never the conclusion"
+description = "Camera characterization in the spirit of EMVA 1288: measure a camera's limits and show what sets them"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "numpy>=1.26",
@@ -18,9 +21,6 @@ dev = [
     "pytest-cov>=5.0",
     "ruff>=0.4",
 ]
-hardware = [
-    "qsensors",
-]
 
 [project.scripts]
 camchar = "camchar.cli:app"
@@ -31,9 +31,6 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/camchar"]
-
-[tool.uv.sources]
-qsensors = { path = "../qsensors", editable = true }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

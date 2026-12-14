@@ -480,7 +480,8 @@ def _open_camera(stack: ExitStack, driver: str, serial: str | None, lamp: str):
     except ImportError as exc:  # pragma: no cover - depends on host install
         raise typer.BadParameter(
             "qsensors is not installed, so only the 'synthetic' driver is "
-            "available. Install it with: uv sync --extra hardware"
+            "available. Real cameras need the separate qsensors driver package "
+            "installed into this environment (see README, 'Real cameras')"
         ) from exc
 
     camera = stack.enter_context(
