@@ -12,6 +12,7 @@ from camchar.core.uncertainty import Estimate
 from camchar.metrics import dark as dark_metrics
 from camchar.metrics import defects, digital, spectrogram
 from camchar.metrics.allan import allan_deviation
+from camchar.metrics.frame_stack import FrameStack
 from camchar.model.camera_model import (
     CameraModel,
     averaging_floor,
@@ -223,7 +224,7 @@ class TestIntegrityGates:
 class TestDefects:
     def test_hot_pixels_are_found(self, sensor: SyntheticSensor):
         darks = sensor.dark_frames(32, exposure_s=0.5)
-        found = defects.find_hot_pixels(dark_metrics.dark_signal_map(darks))
+        found = defects.find_hot_pixels(FrameStack(darks).mean)
         injected = sensor.hot_pixel_indices[0].size
         assert found.count >= 0.5 * injected, (
             f"found {found.count} hot pixels, {injected} were injected"
@@ -263,7 +264,7 @@ class TestSpectrogram:
         """Injected column banding must land in the column term, not the pixel one."""
         truth = SensorTruth(width=128, height=128, seed=21, dsnu_e=1.0, column_fpn_e=6.0)
         sensor = SyntheticSensor(truth)
-        mean_dark = dark_metrics.dark_signal_map(sensor.dark_frames(64, 0.0001))
+        mean_dark = FrameStack(sensor.dark_frames(64, 0.0001)).mean
 
         parts = spectrogram.decompose_fpn(mean_dark)
         assert parts["fpn_column_dn"].value > 3 * parts["fpn_row_dn"].value
@@ -272,7 +273,7 @@ class TestSpectrogram:
     def test_pure_pixel_fpn_shows_no_banding(self):
         truth = SensorTruth(width=128, height=128, seed=22, dsnu_e=5.0)
         sensor = SyntheticSensor(truth)
-        mean_dark = dark_metrics.dark_signal_map(sensor.dark_frames(64, 0.0001))
+        mean_dark = FrameStack(sensor.dark_frames(64, 0.0001)).mean
 
         parts = spectrogram.decompose_fpn(mean_dark)
         assert parts["fpn_pixel_dn"].value > 5 * parts["fpn_column_dn"].value

@@ -25,15 +25,17 @@ import numpy as np
 from numpy.typing import NDArray
 
 from camchar.core.uncertainty import ErrorTerm, Estimate
-from camchar.metrics.common import (
-    as_float,
-    excess_kurtosis,
-    fit_line,
-    per_pixel_temporal_sigma,
-    robust_sigma,
-    stack_mean,
-    stack_temporal_variance,
-)
+from camchar.metrics.common import as_float, excess_kurtosis, fit_line, robust_sigma
+from camchar.metrics.frame_stack import FrameStack
+
+#: Frames needed before a per-pixel sigma is steady enough to show a distribution.
+MIN_FRAMES_FOR_DISTRIBUTION = 8
+#: Robust sigmas above typical at which a pixel counts as noisy.
+NOISY_PIXEL_SIGMAS = 5.0
+#: Excess kurtosis above which the noise is not one Gaussian population.
+HEAVY_TAIL_KURTOSIS = 1.0
+#: Temperature span from self-heating below which the doubling fit is weak.
+MIN_TEMPERATURE_SPAN_C = 5.0
 
 
 def dark_offset(dark_frames: NDArray) -> Estimate:
@@ -43,22 +45,21 @@ def dark_offset(dark_frames: NDArray) -> Estimate:
     truncated. How much headroom that pedestal actually provides is checked by
     :func:`camchar.metrics.digital.black_level_clipping`.
     """
-    frames = as_float(dark_frames)
-    mean = float(np.mean(frames))
-    n_samples = frames.size
-    temporal = math.sqrt(max(stack_temporal_variance(frames), 0.0))
+    darks = FrameStack(dark_frames)
+    n_pixels = darks.mean.size
+    temporal_sigma = math.sqrt(max(float(np.mean(darks.noise_variance)), 0.0))
     return Estimate.from_terms(
-        value=mean,
+        value=float(np.mean(darks.mean)),
         terms=[
             ErrorTerm(
                 "mean of N samples",
-                temporal / math.sqrt(max(n_samples, 1)),
+                temporal_sigma / math.sqrt(darks.count * n_pixels),
                 "A",
-                f"{frames.shape[0]} frames x {int(np.prod(frames.shape[1:]))} px",
+                f"{darks.count} frames x {n_pixels} px",
             )
         ],
         unit="DN",
-        n_frames=int(frames.shape[0]),
+        n_frames=darks.count,
     )
 
 
@@ -83,34 +84,41 @@ def dark_current(
     means = as_float(mean_dn).ravel()
     if exposures.size < 3:
         return Estimate.not_measured("e-/s", "dark ramp needs at least 3 exposure points")
+    slope_dn_per_s, _intercept, slope_u, _ = fit_line(exposures, means)
+    return dark_current_from_slope(slope_dn_per_s, slope_u, system_gain, temperature_c)
+
+
+def dark_current_from_slope(
+    slope_dn_per_s: float,
+    slope_u: float,
+    system_gain: Estimate,
+    temperature_c: float | None = None,
+) -> Estimate:
+    """Dark current in e-/s from the dark ramp's slope in DN/s: ``I_d = slope / K``."""
     if not system_gain.is_measured:
         return Estimate.not_measured(
             "e-/s", "system gain not available; run the photon-transfer block"
         )
-
-    slope_dn_per_s, _intercept, slope_u, _ = fit_line(exposures, means)
     value = slope_dn_per_s / system_gain.value
-    terms = [
-        ErrorTerm("ramp fit", abs(slope_u / system_gain.value), "A", "slope standard error"),
-        ErrorTerm(
-            "system gain K",
-            abs(value) * system_gain.relative_u,
-            "A",
-            "K's uncertainty, propagated through I_d = slope / K",
-        ),
-    ]
     estimate = Estimate.from_terms(
         value=value,
-        terms=terms,
+        terms=[
+            ErrorTerm("ramp fit", abs(slope_u / system_gain.value), "A", "slope standard error"),
+            ErrorTerm(
+                "system gain K",
+                abs(value) * system_gain.relative_u,
+                "A",
+                "K propagated through I_d = slope / K",
+            ),
+        ],
         unit="e-/s",
         temperature_c=temperature_c,
-        slope_dn_per_s=slope_dn_per_s,
     )
     if temperature_c is None:
         return estimate.degraded(
-            "no sensor temperature was recorded with this ramp. Dark current "
-            "roughly doubles every 6-8 C, so an untagged figure is ambiguous "
-            "by a large factor"
+            "no sensor temperature was recorded with the dark ramp. Dark "
+            "current roughly doubles every 6-8 C, so an untagged figure "
+            "is ambiguous by a large factor"
         )
     return estimate
 
@@ -151,7 +159,7 @@ def dark_current_doubling_temperature(temperatures_c: NDArray, dark_currents: ND
         unit="C",
         temperature_span_c=span,
     )
-    if span < 5.0:
+    if span < MIN_TEMPERATURE_SPAN_C:
         return estimate.degraded(
             f"only {span:.1f} C of temperature span was available from "
             "self-heating; the extrapolation to a doubling interval is weak"
@@ -172,30 +180,30 @@ def read_noise_distribution(dark_frames: NDArray) -> dict[str, Estimate]:
     quickest tell, since the RMS is pulled up by the tail while the robust
     estimate is not.
     """
-    frames = as_float(dark_frames)
-    if frames.shape[0] < 8:
+    darks = FrameStack(dark_frames)
+    if darks.count < MIN_FRAMES_FOR_DISTRIBUTION:
         return {
             "read_noise_typical_dn": Estimate.not_measured(
-                "DN", "need at least 8 frames to characterize the noise distribution"
+                "DN",
+                f"need at least {MIN_FRAMES_FOR_DISTRIBUTION} frames to characterize "
+                "the noise distribution",
             )
         }
 
-    sigma_map = per_pixel_temporal_sigma(frames)
-    flat = sigma_map.ravel()
-    n_pixels = flat.size
-    n_frames = frames.shape[0]
+    pixel_sigmas = np.sqrt(darks.noise_variance).ravel()
+    n_pixels = pixel_sigmas.size
 
-    typical = robust_sigma(flat) if False else float(np.median(flat))
-    rms = float(np.sqrt(np.mean(flat**2)))
-    spread = robust_sigma(flat)
-    p999 = float(np.percentile(flat, 99.9))
-    kurtosis = excess_kurtosis(flat)
+    typical = float(np.median(pixel_sigmas))
+    rms = float(np.sqrt(np.mean(pixel_sigmas**2)))
+    spread = robust_sigma(pixel_sigmas)
+    p999 = float(np.percentile(pixel_sigmas, 99.9))
+    kurtosis = excess_kurtosis(pixel_sigmas)
 
     # Per-pixel sigma from n frames is itself uncertain by sigma/sqrt(2(n-1)),
     # which sets how far out a pixel must sit before it counts as anomalous.
-    per_pixel_u = typical / math.sqrt(2.0 * (n_frames - 1))
-    noisy_threshold = typical + 5.0 * max(spread, per_pixel_u)
-    noisy_fraction = float(np.count_nonzero(flat > noisy_threshold)) / n_pixels
+    per_pixel_u = typical / math.sqrt(2.0 * (darks.count - 1))
+    noisy_threshold = typical + NOISY_PIXEL_SIGMAS * max(spread, per_pixel_u)
+    noisy_fraction = float(np.count_nonzero(pixel_sigmas > noisy_threshold)) / n_pixels
 
     stat_u = typical / math.sqrt(2.0 * max(n_pixels - 1, 1))
 
@@ -227,7 +235,7 @@ def read_noise_distribution(dark_frames: NDArray) -> dict[str, Estimate]:
         ),
     }
 
-    if kurtosis > 1.0:
+    if kurtosis > HEAVY_TAIL_KURTOSIS:
         result["read_noise_typical_dn"] = result["read_noise_typical_dn"].degraded(
             f"the per-pixel noise distribution has excess kurtosis {kurtosis:.1f}, "
             "so it is not a single Gaussian population. A subpopulation of "
@@ -236,17 +244,3 @@ def read_noise_distribution(dark_frames: NDArray) -> dict[str, Estimate]:
             "percentile"
         )
     return result
-
-
-def dark_ramp_means(dark_stacks: dict[float, NDArray]) -> tuple[NDArray, NDArray]:
-    """Reduce ``{exposure_s: frames}`` to arrays for :func:`dark_current`."""
-    exposures = np.array(sorted(dark_stacks), dtype=np.float64)
-    means = np.array(
-        [float(np.mean(as_float(dark_stacks[e]))) for e in exposures], dtype=np.float64
-    )
-    return exposures, means
-
-
-def dark_signal_map(dark_frames: NDArray) -> NDArray[np.float64]:
-    """Per-pixel mean dark frame -- the input to DSNU and defect analysis."""
-    return stack_mean(dark_frames)

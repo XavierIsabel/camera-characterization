@@ -21,6 +21,8 @@ from camchar.core.run import CharacterizationRun
 from camchar.core.uncertainty import Estimate
 from camchar.metrics import dark as dark_metrics
 from camchar.metrics import defects, spectrogram
+from camchar.metrics.common import fit_line
+from camchar.metrics.frame_stack import FrameStack
 from camchar.metrics.gain import read_noise_from_darks
 
 
@@ -120,7 +122,7 @@ class DarkBlock(Block):
             }
         )
 
-        mean_dark = dark_metrics.dark_signal_map(frames)
+        mean_dark = FrameStack(frames).mean
         run.add_metrics(spectrogram.decompose_fpn(mean_dark))
 
         horizontal = spectrogram.spectrogram(mean_dark, axis="horizontal")
@@ -160,8 +162,6 @@ class DarkBlock(Block):
         temperature = float(np.mean(temperatures)) if temperatures else None
 
         # In DN for now; block D converts to electrons once K is known.
-        from camchar.metrics.common import fit_line
-
         slope, _intercept, slope_u, _ = fit_line(exposures, means)
         run.add_metrics(
             {

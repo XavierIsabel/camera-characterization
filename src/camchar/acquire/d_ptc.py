@@ -29,15 +29,15 @@ import numpy as np
 from camchar.acquire.blocks import Applicability, Block, BlockAborted
 from camchar.acquire.lamp import Lamp, NullLamp
 from camchar.core.run import CharacterizationRun
-from camchar.core.uncertainty import ErrorTerm, Estimate
+from camchar.core.uncertainty import Estimate
 from camchar.metrics import digital, dsnu_prnu
-from camchar.metrics.common import field_uniformity
+from camchar.metrics.common import central_region, field_uniformity
+from camchar.metrics.dark import dark_current_from_slope
 from camchar.metrics.gain import (
     PTCDataset,
     PTCPoint,
     analyze,
     build_curve,
-    central_region,
     read_noise_from_darks,
     snr_curve,
 )
@@ -444,30 +444,13 @@ class PhotonTransferBlock(Block):
 
         slope = run.metrics.get("dark_signal_slope_dn_per_s")
         if slope is not None and slope.is_measured and gain.is_measured:
-            value = slope.value / gain.value
-            temperature = slope.meta.get("temperature_c")
-            slope_u = float(slope.meta.get("slope_u", 0.0))
-            estimate = Estimate.from_terms(
-                value=value,
-                terms=[
-                    ErrorTerm("ramp fit", abs(slope_u / gain.value), "A", "slope standard error"),
-                    ErrorTerm(
-                        "system gain K",
-                        abs(value) * gain.relative_u,
-                        "A",
-                        "K propagated through I_d = slope / K",
-                    ),
-                ],
-                unit="e-/s",
-                temperature_c=temperature,
+            dark_current = dark_current_from_slope(
+                slope.value,
+                float(slope.meta.get("slope_u", 0.0)),
+                gain,
+                slope.meta.get("temperature_c"),
             )
-            if temperature is None:
-                estimate = estimate.degraded(
-                    "no sensor temperature was recorded with the dark ramp. Dark "
-                    "current roughly doubles every 6-8 C, so an untagged figure "
-                    "is ambiguous by a large factor"
-                )
-            run.add_metrics({"dark_current_e_per_s": estimate})
+            run.add_metrics({"dark_current_e_per_s": dark_current})
 
     def _analyze_prnu(self, run: CharacterizationRun, gain: Estimate) -> None:
         try:
