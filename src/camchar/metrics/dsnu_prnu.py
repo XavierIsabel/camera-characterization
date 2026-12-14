@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import numpy as np
 from numpy.typing import NDArray
@@ -93,9 +94,7 @@ def dsnu(
     variances: list[float] = []
     for pixel_class in classes:
         sub_mean = pixel_class.extract(mean_frame)
-        sub_temporal = float(
-            np.mean(np.var(pixel_class.extract(frames), axis=0, ddof=1))
-        )
+        sub_temporal = float(np.mean(np.var(pixel_class.extract(frames), axis=0, ddof=1)))
         variance = spatial_variance_corrected(sub_mean, sub_temporal, n_frames)
         variances.append(variance)
         per_class[pixel_class.name] = _spatial_estimate(
@@ -157,27 +156,24 @@ def prnu(
     if lit.count < 2 or dark.count < 2:
         raise ValueError("PRNU needs at least 2 lit and 2 dark frames")
 
-    signal = lit.mean - dark.mean  # light only: each pixel's dark offset removed
-    lamp = smooth_lamp_profile(signal) if correct_illumination else np.ones_like(signal)
-    leftover_noise = lit.leftover_noise + dark.leftover_noise
+    spreads, lamp = prnu_per_group(lit, dark, classes, correct_illumination)
+    signal = lit.mean - dark.mean
+    n_pixels = signal.size // classes.n_classes
 
     per_class: dict[str, Estimate] = {}
-    fractions: list[float] = []
-    for group in classes:  # one group on mono, four on colour or polarization
-        response = group.extract(signal)
-        if response.mean() <= 0:
-            per_class[group.name] = Estimate.invalid(
-                "%", "mean signal is not positive; the flat field is unlit or clipped"
+    for name, spread in spreads.items():
+        per_class[name] = (
+            Estimate.invalid("%", "mean signal is not positive; the flat field is unlit or clipped")
+            if spread is None
+            else _prnu_estimate(
+                spread.fraction,
+                spread.fixed_variance,
+                spread.leftover_noise,
+                n_pixels,
+                label=f"PRNU, class {name}",
             )
-            continue
-        sensor_only = remove_lamp(response, group.extract(lamp))
-        noise = float(np.mean(group.extract(leftover_noise)))
-        fixed_variance = sample_variance(sensor_only) - noise
-        fraction = math.sqrt(max(fixed_variance, 0.0)) / response.mean()
-        fractions.append(fraction)
-        per_class[group.name] = _prnu_estimate(
-            fraction, fixed_variance, noise, response.size, label=f"PRNU, class {group.name}"
         )
+    fractions = [spread.fraction for spread in spreads.values() if spread is not None]
 
     combined_fraction = float(np.mean(fractions)) if fractions else math.nan
     combined = _prnu_estimate(
@@ -211,29 +207,40 @@ def prnu(
     )
 
 
-def smooth_lamp_profile(signal: NDArray) -> NDArray[np.float64]:
-    """The lamp's own unevenness: a smooth surface fitted through the image.
-
-    A lamp varies slowly across the sensor; the sensor's pixels differ from one
-    pixel to the next. A low-order surface follows the first and cannot follow
-    the second, so it captures the lamp alone.
-    """
-    return fit_low_order_surface(signal, order=ILLUMINATION_ORDER)
+class Spread(NamedTuple):
+    fraction: float  # fixed spread between pixels, over their mean signal
+    fixed_variance: float
+    leftover_noise: float
 
 
-def remove_lamp(response: NDArray, lamp: NDArray) -> NDArray[np.float64]:
-    """Divide out the lamp's profile, keeping the overall brightness unchanged.
+def prnu_per_group(
+    lit: FrameStack, dark: FrameStack, classes: PixelClassMap, correct_illumination: bool = True
+) -> tuple[dict[str, Spread | None], NDArray]:
+    """PRNU of each pixel group, and the lamp profile that was removed."""
+    signal = lit.mean - dark.mean  # light only, dark offsets removed
+    lamp = (
+        fit_low_order_surface(signal, ILLUMINATION_ORDER)
+        if correct_illumination
+        else np.ones_like(signal)
+    )
+    lit_area = np.where(lamp > 0, lamp, np.nan)  # no light, nothing to divide by
+    leftover_noise = lit.leftover_noise + dark.leftover_noise
 
-    Where the fitted lamp is not positive there is no light to divide by, so
-    those pixels become NaN and drop out instead of exploding to infinity.
-    """
-    lit_area = np.where(lamp > 0, lamp, np.nan)
-    return response / lit_area * np.nanmean(lit_area)
+    spreads = {}
+    for group in classes:  # 1 group on mono, 4 on colour or polarization
+        response, group_lamp = group.extract(signal), group.extract(lit_area)
+        sensor = response / group_lamp * np.nanmean(group_lamp)  # lamp removed, brightness kept
+        noise = float(np.mean(group.extract(leftover_noise)))
+        spreads[group.name] = pixel_spread(sensor, float(response.mean()), noise)
+    return spreads, lamp
 
 
-def sample_variance(values: NDArray) -> float:
-    """Variance between values, divided by n - 1 because the mean came from the same values."""
-    return float(np.var(values, ddof=1))
+def pixel_spread(pixels: NDArray, mean_level: float, leftover_noise: float) -> Spread | None:
+    """Spread between pixels, minus the part that is only leftover random noise."""
+    if mean_level <= 0:
+        return None  # unlit or clipped: there is no response to compare
+    fixed_variance = float(np.var(pixels, ddof=1)) - leftover_noise
+    return Spread(math.sqrt(max(fixed_variance, 0.0)) / mean_level, fixed_variance, leftover_noise)
 
 
 def prnu_naive_across_classes(lit_frames: NDArray, dark_frames: NDArray) -> float:

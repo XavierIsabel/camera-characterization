@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from camchar.metrics import frame_stack
-from camchar.metrics.dsnu_prnu import remove_lamp
+from camchar.metrics.dsnu_prnu import pixel_spread
 from camchar.metrics.frame_stack import FrameStack
 
 
@@ -64,9 +64,18 @@ def test_rejects_a_single_frame_shape():
         FrameStack(np.zeros((4, 4)))
 
 
-def test_remove_lamp_keeps_brightness_and_drops_unlit_pixels():
-    response = np.array([[100.0, 200.0], [300.0, 400.0]])
-    lamp = np.array([[1.0, 2.0], [3.0, 0.0]])  # last pixel: no light to divide by
-    out = remove_lamp(response, lamp)
-    assert np.isnan(out[1, 1])
-    np.testing.assert_allclose(out[~np.isnan(out)], 100.0 * 2.0)  # mean lamp of lit pixels is 2
+def test_pixel_spread_subtracts_leftover_noise():
+    pixels = np.array([98.0, 102.0, 99.0, 101.0])  # sample variance 10/3
+    spread = pixel_spread(pixels, mean_level=100.0, leftover_noise=1.0)
+    assert spread.fixed_variance == pytest.approx(10 / 3 - 1.0)
+    assert spread.fraction == pytest.approx(np.sqrt(10 / 3 - 1.0) / 100.0)
+
+
+def test_pixel_spread_never_goes_negative_when_noise_explains_everything():
+    spread = pixel_spread(np.array([99.0, 101.0]), mean_level=100.0, leftover_noise=50.0)
+    assert spread.fraction == 0.0
+    assert spread.fixed_variance < 0  # kept, so the report can flag it
+
+
+def test_pixel_spread_refuses_an_unlit_field():
+    assert pixel_spread(np.array([0.0, 0.0]), mean_level=0.0, leftover_noise=0.0) is None
