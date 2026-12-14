@@ -28,12 +28,24 @@ from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy import ndimage
 
 from camchar.core.uncertainty import Estimate
-from camchar.metrics.common import as_float, per_pixel_temporal_sigma, robust_sigma
+from camchar.metrics.common import as_float, robust_sigma
+from camchar.metrics.frame_stack import FrameStack
 
 #: Deviation from the robust median, in robust sigmas, to call a pixel bad.
 DEFAULT_THRESHOLD = 6.0
+#: Response, as a fraction of the median, below which a pixel is dead (see
+#: :func:`find_dead_pixels` for why it is this low).
+DEAD_RESPONSE_FRACTION = 0.2
+#: Share of a row or column that must be defective for the whole line to count:
+#: the readout-level failure that no interpolation survives.
+FULL_LINE_FRACTION = 0.5
+#: Cluster sizes and line indices kept in the report, enough to see the pattern.
+MAX_LISTED = 64
+#: Neighbourhood for clustering: the 8 surrounding pixels, diagonals included.
+EIGHT_CONNECTED = np.ones((3, 3), dtype=bool)
 
 
 @dataclass(frozen=True)
@@ -97,12 +109,12 @@ class DefectMap:
             "count": self.count,
             "fraction": self.fraction,
             "threshold_sigma": self.threshold_sigma,
-            "cluster_sizes": list(self.cluster_sizes[:64]),
+            "cluster_sizes": list(self.cluster_sizes[:MAX_LISTED]),
             "largest_cluster": self.largest_cluster,
             "isolated": self.isolated_count,
             "clustered": self.clustered_count,
-            "affected_rows": list(self.affected_rows[:64]),
-            "affected_columns": list(self.affected_columns[:64]),
+            "affected_rows": list(self.affected_rows[:MAX_LISTED]),
+            "affected_columns": list(self.affected_columns[:MAX_LISTED]),
         }
 
 
@@ -123,7 +135,7 @@ def find_hot_pixels(dark_mean: NDArray, threshold_sigma: float = DEFAULT_THRESHO
 
 
 def find_dead_pixels(
-    flat_mean: NDArray, dark_mean: NDArray, threshold_fraction: float = 0.2
+    flat_mean: NDArray, dark_mean: NDArray, threshold_fraction: float = DEAD_RESPONSE_FRACTION
 ) -> DefectMap:
     """Pixels responding at less than ``threshold_fraction`` of the median.
 
@@ -172,75 +184,33 @@ def find_noisy_pixels(
     These are invisible in a mean dark frame, which is why they are looked for
     separately. Random telegraph signal is the usual cause.
     """
-    sigma_map = per_pixel_temporal_sigma(dark_frames)
-    median = float(np.median(sigma_map))
-    spread = robust_sigma(sigma_map)
-    if spread <= 0:
+    pixel_sigmas = np.sqrt(FrameStack(dark_frames).noise_variance)
+    median = float(np.median(pixel_sigmas))
+    spread = robust_sigma(pixel_sigmas)
+    if spread <= 0:  # every pixel equally noisy: fall back to a tenth of the typical sigma
         spread = max(median, 1.0) * 0.1
-    mask = sigma_map > median + threshold_sigma * spread
+    mask = pixel_sigmas > median + threshold_sigma * spread
     return _build_map("noisy", mask, threshold_sigma)
 
 
 def _build_map(kind: str, mask: NDArray, threshold: float) -> DefectMap:
-    labels, n_clusters = _label_connected(mask)
-    if n_clusters:
-        sizes = np.bincount(labels.ravel())[1:]
-        cluster_sizes = tuple(sorted((int(s) for s in sizes), reverse=True))
-    else:
-        cluster_sizes = ()
+    labels, _ = ndimage.label(mask, structure=EIGHT_CONNECTED)
+    cluster_sizes = np.bincount(labels.ravel())[1:]  # label 0 is the background
 
     rows, cols = mask.shape
-    # A row or column is "affected" when most of it is defective -- the
-    # readout-level failure that no interpolation survives.
     row_hits = np.count_nonzero(mask, axis=1)
     col_hits = np.count_nonzero(mask, axis=0)
-    affected_rows = tuple(int(i) for i in np.nonzero(row_hits > 0.5 * cols)[0])
-    affected_columns = tuple(int(i) for i in np.nonzero(col_hits > 0.5 * rows)[0])
+    affected_rows = np.nonzero(row_hits > FULL_LINE_FRACTION * cols)[0]
+    affected_columns = np.nonzero(col_hits > FULL_LINE_FRACTION * rows)[0]
 
     return DefectMap(
         kind=kind,
         mask=mask,
         threshold_sigma=threshold,
-        cluster_sizes=cluster_sizes,
-        affected_rows=affected_rows,
-        affected_columns=affected_columns,
+        cluster_sizes=tuple(sorted((int(size) for size in cluster_sizes), reverse=True)),
+        affected_rows=tuple(int(i) for i in affected_rows),
+        affected_columns=tuple(int(i) for i in affected_columns),
     )
-
-
-def _label_connected(mask: NDArray) -> tuple[NDArray, int]:
-    """Label 8-connected components, via scipy when present."""
-    try:
-        from scipy import ndimage
-
-        structure = np.ones((3, 3), dtype=bool)
-        labels, count = ndimage.label(mask, structure=structure)
-        return labels, int(count)
-    except ImportError:
-        return _label_connected_fallback(mask)
-
-
-def _label_connected_fallback(mask: NDArray) -> tuple[NDArray, int]:
-    """Iterative flood fill, so defect geometry survives without scipy."""
-    labels = np.zeros(mask.shape, dtype=np.int32)
-    current = 0
-    rows, cols = mask.shape
-    for start_r in range(rows):
-        for start_c in range(cols):
-            if not mask[start_r, start_c] or labels[start_r, start_c]:
-                continue
-            current += 1
-            stack = [(start_r, start_c)]
-            labels[start_r, start_c] = current
-            while stack:
-                r, c = stack.pop()
-                for dr in (-1, 0, 1):
-                    for dc in (-1, 0, 1):
-                        nr, nc = r + dr, c + dc
-                        inside = 0 <= nr < rows and 0 <= nc < cols
-                        if inside and mask[nr, nc] and not labels[nr, nc]:
-                            labels[nr, nc] = current
-                            stack.append((nr, nc))
-    return labels, current
 
 
 def accumulated_histogram(image: NDArray, bins: int = 256) -> dict[str, NDArray]:
