@@ -36,18 +36,16 @@ from numpy.typing import NDArray
 
 from camchar.core.pixel_classes import PixelClassMap
 from camchar.core.uncertainty import ErrorTerm, Estimate
-from camchar.metrics.common import (
-    as_float,
-    fit_low_order_surface,
-    spatial_variance_corrected,
-    stack_mean,
-    stack_temporal_variance,
-)
+from camchar.metrics.common import fit_low_order_surface
 from camchar.metrics.frame_stack import FrameStack
 
 # A lamp's unevenness is a smooth bowl or tilt across the sensor. A degree-2 polynomial
 # follows that shape but is too stiff to follow one pixel differing from its neighbour.
 LAMP_PROFILE_ORDER = 2
+
+#: Leftover random noise above this share of the measured spread means the frames
+#: were too few to separate fixed pattern from noise: the figure is flagged.
+MAX_LEFTOVER_NOISE_SHARE = 0.5
 
 
 @dataclass(frozen=True)
@@ -81,49 +79,36 @@ def dsnu(
     different offset, and that offset does not move.
     """
     classes = pixel_classes or PixelClassMap.mono()
-    frames = classes.crop_to_period(as_float(dark_frames))
-    n_frames = frames.shape[0]
-    if n_frames < 2:
+    darks = FrameStack(classes.crop_to_period(dark_frames))
+    if darks.count < 2:
         raise ValueError("DSNU needs at least 2 dark frames")
 
-    mean_frame = stack_mean(frames)
-    temporal_variance = stack_temporal_variance(frames)
-
     per_class: dict[str, Estimate] = {}
-    variances: list[float] = []
-    for pixel_class in classes:
-        sub_mean = pixel_class.extract(mean_frame)
-        sub_temporal = float(np.mean(np.var(pixel_class.extract(frames), axis=0, ddof=1)))
-        variance = spatial_variance_corrected(sub_mean, sub_temporal, n_frames)
-        variances.append(variance)
-        per_class[pixel_class.name] = _spatial_estimate(
-            variance,
-            sub_mean.size,
+    fixed_variances: list[float] = []
+    for group in classes:  # 1 group on mono, 4 on colour or polarization
+        offsets = group.extract(darks.mean)
+        leftover_noise = float(np.mean(group.extract(darks.leftover_noise)))
+        fixed_variance = float(np.var(offsets, ddof=1)) - leftover_noise
+        fixed_variances.append(fixed_variance)
+        per_class[group.name] = _spatial_estimate(
+            fixed_variance,
+            offsets.size,
             system_gain,
             unit="e-",
-            temporal_residue=sub_temporal / n_frames,
-            label=f"DSNU, class {pixel_class.name}",
+            temporal_residue=leftover_noise,
+            label=f"DSNU, class {group.name}",
         )
 
-    combined_variance = float(np.mean(variances))
     combined = _spatial_estimate(
-        combined_variance,
-        int(mean_frame.size / classes.n_classes),
+        float(np.mean(fixed_variances)),
+        darks.mean.size // classes.n_classes,
         system_gain,
         unit="e-",
-        temporal_residue=temporal_variance / n_frames,
+        temporal_residue=float(np.mean(darks.leftover_noise)),
         label="DSNU",
     )
-
-    spread = classes.cross_class_spread(mean_frame)
-    cross = (
-        Estimate.exact(0.0, "%", note="mono sensor: a single pixel class")
-        if classes.is_trivial
-        else Estimate.exact(
-            spread * 100.0,
-            "%",
-            note="spread of per-class dark offsets; a mosaic property, not a defect",
-        )
+    cross = _cross_class_estimate(
+        classes, darks.mean, "spread of per-class dark offsets; a mosaic property, not a defect"
     )
     return SpatialNoiseResult(per_class=per_class, combined=combined, cross_class_spread=cross)
 
@@ -179,26 +164,18 @@ def prnu(
         combined_fraction,
         combined_fraction**2 * float(np.mean(signal)) ** 2 if fractions else math.nan,
         0.0,
-        int(signal.size / classes.n_classes),
+        n_pixels,
         label="PRNU",
     )
-
-    spread = classes.cross_class_spread(signal)
-    cross = (
-        Estimate.exact(0.0, "%", note="mono sensor: a single pixel class")
-        if classes.is_trivial
-        else Estimate.exact(
-            spread * 100.0,
-            "%",
-            note=(
-                "spread of per-class mean response. On a polarization sensor "
-                "this is the analyzer transmission mismatch AND any "
-                "polarization in the illumination, which a single measurement "
-                "cannot separate -- rotate the camera about its optical axis "
-                "and re-measure to split them. Only the camera term belongs "
-                "in a calibration"
-            ),
-        )
+    cross = _cross_class_estimate(
+        classes,
+        signal,
+        "spread of per-class mean response. On a polarization sensor "
+        "this is the analyzer transmission mismatch AND any "
+        "polarization in the illumination, which a single measurement "
+        "cannot separate -- rotate the camera about its optical axis "
+        "and re-measure to split them. Only the camera term belongs "
+        "in a calibration",
     )
     return (
         SpatialNoiseResult(per_class=per_class, combined=combined, cross_class_spread=cross),
@@ -248,7 +225,7 @@ def prnu_naive_across_classes(lit_frames: NDArray, dark_frames: NDArray) -> floa
     collapse to 1% once the mosaic is accounted for is the clearest possible
     demonstration of why the pixel-class rule exists.
     """
-    signal = stack_mean(as_float(lit_frames)) - stack_mean(as_float(dark_frames))
+    signal = FrameStack(lit_frames).mean - FrameStack(dark_frames).mean
     mean_signal = float(np.mean(signal))
     if mean_signal <= 0:
         return math.nan
@@ -265,6 +242,13 @@ def fpn_ceiling_snr(prnu_fraction: float) -> float:
     if prnu_fraction <= 0:
         return math.inf
     return 1.0 / prnu_fraction
+
+
+def _cross_class_estimate(classes: PixelClassMap, frame: NDArray, note: str) -> Estimate:
+    """Spread of the per-class means of ``frame``, in percent; zero on mono."""
+    if classes.is_trivial:
+        return Estimate.exact(0.0, "%", note="mono sensor: a single pixel class")
+    return Estimate.exact(classes.cross_class_spread(frame) * 100.0, "%", note=note)
 
 
 def _spatial_estimate(
@@ -311,7 +295,7 @@ def _spatial_estimate(
             "so the true fixed pattern is below what this many frames can "
             "resolve. Treat as an upper bound and acquire more frames"
         )
-    if temporal_residue > 0.5 * variance:
+    if temporal_residue > MAX_LEFTOVER_NOISE_SHARE * variance:
         return estimate.degraded(
             f"the temporal correction accounted for "
             f"{100 * temporal_residue / (variance + temporal_residue):.0f}% of the "
@@ -338,7 +322,11 @@ def _prnu_estimate(
         label=label,
         n_pixels=n_pixels,
     )
-    if math.isfinite(variance) and variance > 0 and temporal_residue > 0.5 * variance:
+    if (
+        math.isfinite(variance)
+        and variance > 0
+        and temporal_residue > MAX_LEFTOVER_NOISE_SHARE * variance
+    ):
         return estimate.degraded(
             "temporal noise dominated the spatial variance; acquire more frames "
             "per level before trusting this PRNU"
