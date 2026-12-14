@@ -48,6 +48,24 @@ from camchar.metrics.gain import (
 #: different parts of the field are on different parts of the response curve.
 UNIFORMITY_ABORT = 0.10
 
+#: Frames discarded after each exposure change: the first may predate it.
+SETTLE_FRAMES = 2
+#: A pixel at or above this fraction of the ADC full scale counts as clipped.
+CLIPPED_FRACTION_OF_FULL_SCALE = 0.99
+#: Clipped share of the field at the shortest exposure past which the source is too bright.
+MAX_CLIPPED_AT_SHORTEST_EXPOSURE = 0.02
+#: Clipped share of the field that marks saturation while searching for it.
+CLIPPED_SHARE_AT_SATURATION = 0.01
+#: Doubling the exposure must raise the mean by this factor, or the sensor has stopped.
+MIN_RISE_PER_DOUBLING = 1.02
+#: A mean within this fraction of the saturated level is on the plateau.
+PLATEAU_FRACTION = 0.98
+#: Exposure the saturation search and the uniformity check start from, in us.
+START_EXPOSURE_US = 100
+#: Search limits: 2^40 covers any exposure range; 10 halvings reach 0.1% of the bracket.
+MAX_DOUBLINGS = 40
+MAX_BISECTIONS = 10
+
 
 class PhotonTransferBlock(Block):
     name = "d_ptc"
@@ -81,7 +99,7 @@ class PhotonTransferBlock(Block):
         lit_means: list[float] = []
         for index, target in enumerate(exposures):
             accepted = self.set_exposure(camera, int(target))
-            stack = self.grab(camera, run.config.frames_per_level, settle_frames=2)
+            stack = self.grab(camera, run.config.frames_per_level, settle_frames=SETTLE_FRAMES)
             run.save_frames(self.name, f"lit_{index:03d}", stack, exposure_us=accepted)
             actual.append(accepted)
             lit_means.append(float(np.mean(stack)))
@@ -93,7 +111,7 @@ class PhotonTransferBlock(Block):
         run.save_frames(
             self.name,
             "lit_revisit",
-            self.grab(camera, run.config.frames_per_level, settle_frames=2),
+            self.grab(camera, run.config.frames_per_level, settle_frames=SETTLE_FRAMES),
             exposure_us=actual[0],
         )
 
@@ -111,7 +129,7 @@ class PhotonTransferBlock(Block):
         run.save_frames(
             self.name,
             "flat_half",
-            self.grab(camera, run.config.flat_frames, settle_frames=2),
+            self.grab(camera, run.config.flat_frames, settle_frames=SETTLE_FRAMES),
             exposure_us=actual[half_index],
         )
 
@@ -121,21 +139,21 @@ class PhotonTransferBlock(Block):
             run.save_frames(
                 self.name,
                 f"dark_{index:03d}",
-                self.grab(camera, run.config.frames_per_level, settle_frames=2),
+                self.grab(camera, run.config.frames_per_level, settle_frames=SETTLE_FRAMES),
                 exposure_us=exposure,
             )
         self.set_exposure(camera, actual[0])
         run.save_frames(
             self.name,
             "dark_revisit",
-            self.grab(camera, run.config.frames_per_level, settle_frames=2),
+            self.grab(camera, run.config.frames_per_level, settle_frames=SETTLE_FRAMES),
             exposure_us=actual[0],
         )
         self.set_exposure(camera, actual[half_index])
         run.save_frames(
             self.name,
             "flat_half_dark",
-            self.grab(camera, run.config.flat_frames, settle_frames=2),
+            self.grab(camera, run.config.flat_frames, settle_frames=SETTLE_FRAMES),
             exposure_us=actual[half_index],
         )
 
@@ -158,11 +176,12 @@ class PhotonTransferBlock(Block):
         """
         low, _ = camera.get_exposure_limits()
         dn_max = (1 << run.capabilities.bit_depth) - 1
-        self.set_exposure(camera, max(low, 100))
-        frames = self.grab(camera, 4, settle_frames=2)
+        self.set_exposure(camera, max(low, START_EXPOSURE_US))
+        frames = self.grab(camera, 4, settle_frames=SETTLE_FRAMES)
         mean_frame = np.mean(frames.astype(np.float64), axis=0)
 
-        if float((mean_frame >= 0.99 * dn_max).mean()) > 0.02:
+        clipped = float((mean_frame >= CLIPPED_FRACTION_OF_FULL_SCALE * dn_max).mean())
+        if clipped > MAX_CLIPPED_AT_SHORTEST_EXPOSURE:
             raise BlockAborted(
                 "the field is already clipping at the shortest usable exposure. "
                 "The source is far too bright to sweep; dim it or move it back"
@@ -246,34 +265,31 @@ class PhotonTransferBlock(Block):
 
         def region_at(exposure_us: int) -> np.ndarray:
             self.set_exposure(camera, int(exposure_us))
-            frames = self.grab(camera, 1, settle_frames=2)
-            return central_region(np.mean(frames.astype(np.float64), axis=0), 0.5)
+            frames = self.grab(camera, 1, settle_frames=SETTLE_FRAMES)
+            return central_region(np.mean(frames.astype(np.float64), axis=0))
 
         def mean_at(exposure_us: int) -> float:
             return float(region_at(exposure_us).mean())
 
-        def clipped_at(exposure_us: int) -> float:
-            return float((region_at(exposure_us) >= 0.99 * dn_max).mean())
-
-        unsaturated = max(low, 100)
+        unsaturated = max(low, START_EXPOSURE_US)
         exposure = unsaturated
         previous = mean_at(exposure)
 
         saturated: int | None = None
-        for _ in range(40):
+        for _ in range(MAX_DOUBLINGS):
             if exposure >= high:
                 break
             unsaturated = exposure
             exposure = min(int(exposure * 2), high)
             region = region_at(exposure)
             mean = float(region.mean())
-            clipped = float((region >= 0.99 * dn_max).mean())
+            clipped = float((region >= CLIPPED_FRACTION_OF_FULL_SCALE * dn_max).mean())
             # Two independent stopping conditions. The mean plateau is the
             # textbook one, but it fails badly when the field is not flat: the
             # bright part clips while the dim part keeps integrating, so the mean
             # creeps for hundreds of milliseconds after the sensor stopped being
             # useful. Counting clipped pixels catches that immediately.
-            if clipped > 0.01 or mean < 1.02 * previous:
+            if clipped > CLIPPED_SHARE_AT_SATURATION or mean < MIN_RISE_PER_DOUBLING * previous:
                 saturated = exposure
                 break
             previous = mean
@@ -286,11 +302,12 @@ class PhotonTransferBlock(Block):
             )
 
         plateau = mean_at(saturated)
-        for _ in range(10):
+        for _ in range(MAX_BISECTIONS):
+            # Stop once the bracket is within 1% of the exposure.
             if saturated - unsaturated <= max(1, saturated // 100):
                 break
             middle = (unsaturated + saturated) // 2
-            if mean_at(middle) < 0.98 * plateau:
+            if mean_at(middle) < PLATEAU_FRACTION * plateau:
                 unsaturated = middle
             else:
                 saturated = middle
@@ -315,8 +332,7 @@ class PhotonTransferBlock(Block):
         if means.size == 0:
             return 0
         plateau = float(np.max(means))
-        # Anything within 2% of the plateau is on it, not below it.
-        below = np.nonzero(means < 0.98 * plateau)[0]
+        below = np.nonzero(means < PLATEAU_FRACTION * plateau)[0]
         if below.size == 0:
             return 0
         target = 0.5 * plateau
