@@ -1,112 +1,129 @@
-# camchar — camera characterization
+# camera-characterization
 
-Measure a camera's limits, show the decomposition, and leave the conclusion to you.
+![Noise budget from a synthetic run. Each band is one noise source's share of the total, across the camera's whole signal range.](docs/figures/noise-budget.png)
 
-The report never says "upgrade this". It breaks every number into the terms that
-produced it, so the bottleneck is visible and the inference is yours.
+`camchar` measures what limits a scientific camera and shows it as a picture like the one above.
+For every brightness level it tells you which noise source is in charge, in electrons, with an uncertainty on every number.
+It borrows its methods from the EMVA 1288 standard and needs only a narrowband LED, a diffuser and a lens cap.
+
+The report never says "buy a better camera". It breaks each number into the terms that produced it, so you can see the bottleneck and draw the conclusion yourself.
+
+## Try it in one minute
+
+No camera needed. The built-in synthetic camera runs the same pipeline as a real one.
 
 ```bash
-uv sync --extra dev                       # analysis + tests, no hardware needed
-uv sync --extra hardware                  # adds qsensors for real cameras
-
-uv run camchar aim   --driver basler                     # live view for aiming the light
-uv run camchar check --driver basler                     # pre-flight the bench
-uv run camchar run --driver synthetic --profile quick    # end to end, no hardware
-uv run camchar run --driver basler --pixel-pitch-um 5.86 # the real thing
-uv run camchar report runs/<run-id>       # redraw the report from stored metrics
-uv run camchar replay runs/<run-id>       # re-derive metrics from stored raw frames
-uv run camchar compare runs/<a> runs/<b>  # two runs, or two cameras
-uv run pytest -q                          # 158 tests, no hardware required
+git clone https://github.com/Qlondike/camera-characterization
+cd camera-characterization
+uv sync --extra dev
+uv run camchar run --driver synthetic --profile quick
 ```
 
-Design and rationale live in the private `qlabo` repo at
-`docs/superpowers/specs/2026-08-02-camera-characterization-design.md`.
+It writes `runs/<run-id>/report.html` and `primer.html`. Both are single files that open in any browser with no network. The primer explains the physics behind every number in the report.
 
-Measured runs are in `runs/`, each with a self-contained `report.html` and
-`primer.html`. Raw frames are not committed (~5 GB); `manifest.json` records
-exactly which frames produced each result.
+## What it measures, in plain words
 
-## What it measures
+A camera turns light into electrons and electrons into counts. Each step adds its own error.
+
+- **Photon transfer** uses the random arrival of photons as a ruler. Noise variance grows with signal at a slope that gives the camera's gain in counts per electron, with no calibrated lamp.
+- **Read noise** is the noise the electronics add to every frame, even in the dark.
+- **DSNU** (dark signal non-uniformity) is how much pixels differ from each other with no light.
+- **PRNU** (photo response non-uniformity) is how much pixels differ in sensitivity under the same light.
+- **Dark current** is the charge that leaks into pixels over time with no light.
+- **Linearity, stability and spatial response** check that twice the light gives twice the signal, that the camera holds still over time, and how sharp and even the image is.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/figures/snr-curve.png" alt="Signal-to-noise against signal. The measured camera follows the shot-noise limit at mid signal and falls below it at both ends."></td>
+<td width="50%"><img src="docs/figures/ptc.png" alt="Photon transfer curve. Temporal variance rises with signal until saturation."></td>
+</tr>
+<tr>
+<td>Where the measured curve meets the dashed physics limit, no camera could do better. Where it falls away, the hardware is responsible.</td>
+<td>The photon transfer curve. Its slope is the gain, and it turns over where pixels saturate.</td>
+</tr>
+</table>
+
+The measurements are grouped in blocks. Anything a camera or bench cannot support shows as `NOT MEASURED` with the setup it would need, never as a silently missing number.
 
 | Block | Needs | Produces |
 |---|---|---|
-| B digital integrity | camera only | bit alignment, missing ADC codes, black-level clipping, test-pattern fidelity. **A hard gate** — fails stop the run |
-| C dark | lens capped | dark offset, read noise, RTS/tail detection, dark current, DSNU, row/column/pixel FPN split, hot & noisy pixel geometry |
-| D photon transfer | switchable lamp | system gain K, read noise in e⁻, full well, dynamic range, SNR, sensitivity threshold, linearity, PRNU |
-| E timing | camera only | exposure quantization, sustained frame rate, interval jitter, dropped frames |
-| F control response | switchable lamp | K vs gain, **unity-gain point**, dynamic-range cost per dB, binning sum-vs-average |
-| G stability | camera only | warm-up drift, **Allan deviation → optimal averaging time**, temperature correlation |
-| H spatial | flat field (+ edge target for MTF) | field uniformity, Nyquist limit, dead-pixel geometry, MTF50 |
-| I correction | switchable lamp | SNR with/without flat-fielding, residual PRNU, **how long a correction stays valid** |
+| B digital integrity | camera only | bit alignment, missing ADC codes, black-level clipping, test-pattern check. Failures stop the run |
+| C dark | lens capped | dark offset, read noise, random telegraph noise, dark current, DSNU, row/column/pixel split, hot and noisy pixels |
+| D photon transfer | switchable light | system gain, read noise in electrons, full well, dynamic range, SNR, linearity, PRNU |
+| E timing | camera only | exposure steps, sustained frame rate, frame jitter, dropped frames |
+| F control response | switchable light | gain against the gain setting, unity-gain point, binning behaviour |
+| G stability | camera only | warm-up drift, Allan deviation and the best averaging time, temperature correlation |
+| H spatial | flat field, edge target for MTF | field uniformity, dead pixels, MTF50 |
+| I correction | switchable light | SNR with and without flat-field correction, and how long a correction stays valid |
 
-Anything a camera or bench cannot support renders as `NOT MEASURED` with the rig
-required — never a silently absent metric.
+## Commands
 
-## Three design rules
+```bash
+uv run camchar run --driver synthetic --profile quick   # simulator, quick profile
+uv run camchar report runs/<run-id>       # redraw a report from stored metrics
+uv run camchar replay runs/<run-id>       # re-derive metrics from stored raw frames
+uv run camchar compare runs/<a> runs/<b>  # two runs, or two cameras
+uv run camchar list-runs                  # stored runs
+uv run camchar check --driver <name>      # pre-flight a real bench
+uv run camchar aim --driver <name>        # live view in a browser for aiming the light
+uv run pytest -q                          # 190 tests, no hardware
+```
 
-**Show the decomposition, never the conclusion.** A stacked noise-budget plot
-where one band is visibly thickest does the job a recommendation box would,
-except you can check it and disagree.
+## Real cameras
 
-**Talks to `CameraBase`, not to a vendor.** Drives any `qsensors` camera and
-probes what is measurable. Capability flags are *verified by reading*, not
-trusted, and the simulator implements the same method names real drivers do —
-a simulator with its own accessor names once hid a probe bug through every test.
+Real cameras are reached through `qsensors`, a separate driver package that is not public at the moment. Install it into the same environment and pass its driver name to `--driver`. Without it, only the synthetic driver is available.
 
-**Pixel classes, not pixels.** All spatial statistics are computed *within* a
-pixel class. On a DoFP polarization sensor the micro-polarizer mosaic is a 5–10%
-structure and PRNU is ~1%; computing across classes measures the mosaic and calls
-it PRNU. Mono is one class, so the same code path serves both.
+The tool talks to a small camera interface, not to a vendor SDK. `SyntheticCamera` in `src/camchar/core/synthetic.py` is a complete example of that interface, so another driver can be adapted to it.
 
-## Uncertainty
+## Scope
 
-Standard uncertainty at k=1 everywhere. Obtained by **bootstrapping the whole
-derivation** rather than propagating each formula, because K divides into nearly
-every electron-referred quantity and cancels in some of them — resampling
-reproduces that automatically. Type B terms the bootstrap cannot see
-(quantization, *measured* lamp drift, temperature drift, finite pixel count) are
-added explicitly and kept as named terms, so every metric expands to a ranked
-error budget: *read noise ±1.1%, of which 94% is K* tells you that more dark
-frames will not help.
+This was built in 2026 with AI coding agents (Claude Code).
 
-## Testing
+It is tested against a synthetic camera model. The main tests generate frames with known gain, read noise, DSNU, PRNU and dark current, then check that each estimator recovers the truth within its own stated uncertainty. The synthetic sensor shares no code with the estimators on purpose.
 
-The load-bearing test generates frames with **known** K, read noise, DSNU, PRNU
-and dark current, then asserts each estimator recovers the truth within its own
-stated uncertainty. A tool that claims ±1.6% must land within ±1.6% on data whose
-answer we know. The synthetic sensor deliberately shares no code with the
-estimators — do not refactor common helpers out of the two sides.
+It was used on two real cameras on an optical bench in August 2026, a Basler acA1920-40um (mono) and a Thorlabs CS505MUP1 (polarization). Those runs are in `runs/` with their reports and metrics. It borrows EMVA 1288 methods but has not been checked for conformance with the standard.
+
+Known gaps
+
+- Quantum efficiency and absolute responsivity need a calibrated photodiode at the sensor. Everything else is in electrons and needs no radiometric standard.
+- MTF needs a printed slanted-edge target. The estimator is tested on a known blur, and the block reports `NOT MEASURED` until a capture is given with `--edge-frame`.
+- PSF and pixel crosstalk with a focused laser are designed but not implemented.
+
+## Design
+
+**Show the decomposition, never the conclusion.** A stacked noise budget where one band is thickest does the job of a recommendation, and you can check it and disagree.
+
+**Uncertainty by bootstrap.** Every metric carries a standard uncertainty (k=1). It comes from resampling the whole derivation, because the gain enters nearly every electron-referred number and cancels in some. Terms the bootstrap cannot see (quantization, measured lamp drift, temperature drift, finite pixel count) are added by name. So each metric expands to a ranked error budget, and you can see whether more frames would help.
+
+**Pixel classes, not pixels.** Spatial statistics are computed within a pixel class. On a polarization sensor the micro-polarizer pattern is a 5 to 10% structure and PRNU is about 1%. Mixing the classes would measure the pattern and call it PRNU. A mono sensor is one class, so one code path serves both.
+
+**Capabilities are verified by reading.** The tool probes what each camera can do instead of trusting its feature flags. The simulator uses the same method names as real drivers, so probe bugs show up in tests.
 
 ## Bench notes
 
-- **Use a narrowband source** — a red or green LED (FWHM ~20–30 nm). PRNU is
-  wavelength-dependent, so the source is recorded with every run.
-- **Do not use a HeNe as the flood source.** Its coherence length is ~20–30 cm,
-  so it produces ~100% contrast speckle — fatal to a 1% PRNU measurement. An
-  LED's coherence length is ~20 µm, which is why it is speckle-free. The HeNe is
-  useful as a *focused point source* for PSF/crosstalk work instead.
-- **Keep the illumination flat.** Photon-transfer statistics use the central half
-  of the frame; above ~3% non-uniformity the bright part saturates first and full
-  well reads low, and above 10% the sweep is refused outright because the gain
-  fit stops meaning anything. `camchar aim` gives a live contour view for this —
-  the eye cannot judge a smooth 3% gradient, so a field that looks even by eye
-  can be 40% down at the corners.
-- **The easiest flat field is a diffuser at the camera aperture.** Mounted at the
-  C-mount opening it sits ~17.5 mm from the sensor, far enough that its own grain
-  washes out completely — a bare pixel accepts light over a wide cone, so it
-  integrates over a ~20 mm patch of the diffuser. The diffuser must itself be
-  evenly lit, so keep the source well back rather than focusing a beam onto one
-  spot of it, and blacken the tube interior against inter-reflections. Note in
-  the bench record that this floods the sensor over nearly a hemisphere, whereas
-  normal use has a defined f-number; pixel angular response differs a little, so
-  PRNU measured this way is not identical to PRNU at f/8.
+- Use a narrowband source, such as a red or green LED (20 to 30 nm wide). PRNU depends on wavelength, so the source is recorded with every run.
+- Do not flood the sensor with a HeNe laser. Its long coherence length gives full-contrast speckle, which ruins a 1% PRNU measurement. An LED gives none.
+- Keep the illumination flat. Above about 3% non-uniformity the bright part saturates first and full well reads low. Above 10% the sweep is refused. `camchar aim` shows a live contour map, because the eye cannot see a smooth 3% gradient.
+- The easiest flat field is a diffuser at the camera's C-mount opening, about 17.5 mm from the sensor. Each pixel then averages over a wide patch of the diffuser, so its grain washes out. Light the diffuser evenly from a distance and blacken the tube inside.
 
-## Known gaps
+## Repository layout
 
-- Quantum efficiency and absolute responsivity need a calibrated photodiode at
-  the sensor plane. Two metrics; everything else is electron-referred and needs
-  no radiometric standard.
-- MTF needs a printed slanted-edge target. The estimator is implemented and
-  tested against a known Gaussian blur; the block reports `NOT MEASURED` until a
-  capture is supplied via `--edge-frame`.
-- PSF / pixel crosstalk via focused HeNe is designed but not implemented.
+```
+src/camchar/
+  acquire/   one module per measurement block (B to I), plus light control
+  metrics/   estimators for gain, dark, DSNU/PRNU, defects, Allan deviation, MTF, spectra
+  model/     camera noise model behind the noise budget and operating map
+  core/      run storage, capability probing, pixel classes, bootstrap, synthetic camera
+  report/    HTML report, plots and the physics primer
+  cli.py     the camchar command
+tests/       190 tests, all on synthetic data
+runs/        reports and metrics from the real-camera runs (raw frames not included)
+docs/        a guided reading of one report, polarization calibration notes, figures
+scripts/     bench helpers (light-leak test)
+```
+
+`docs/reading-the-report.md` walks through one real report section by section. `docs/polarization-calibration.md` shows how to separate a polarization camera's own mismatch from polarization in the light.
+
+## License
+
+MIT. Copyright (c) 2026 Qlondike. See [LICENSE](LICENSE).
