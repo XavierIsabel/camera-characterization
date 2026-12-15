@@ -126,4 +126,4 @@ scripts/     bench helpers (light-leak test)
 
 ## License
 
-MIT. Copyright (c) 2026 Qlondike. See [LICENSE](LICENSE).
+MIT. Copyright (c) 2026 Xavier Isabel. See [LICENSE](LICENSE).
