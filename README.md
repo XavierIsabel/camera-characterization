@@ -13,7 +13,7 @@ The report never says "buy a better camera". It breaks each number into the term
 No camera needed. The built-in synthetic camera runs the same pipeline as a real one.
 
 ```bash
-git clone https://github.com/Qlondike/camera-characterization
+git clone https://github.com/XavierIsabel/camera-characterization
 cd camera-characterization
 uv sync --extra dev
 uv run camchar run --driver synthetic --profile quick
