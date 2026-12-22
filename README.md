@@ -1,4 +1,6 @@
-# camera-characterization
+# What can your camera really measure?
+
+`camera-characterization`
 
 ![Noise budget from a synthetic run. Each band is one noise source's share of the total, across the camera's whole signal range.](docs/figures/noise-budget.png)
 
